@@ -15,6 +15,7 @@
 #' - Equations with a value of 0
 #'
 #' @inheritParams update.stockflow
+#' @param ... Not used.
 #'
 #' @returns Object of class `summary_stockflow`. A flat named list with one
 #'   entry per check. Each entry contains a `problem` field (`"none"`,

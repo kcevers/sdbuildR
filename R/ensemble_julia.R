@@ -166,14 +166,10 @@ ensemble_julia <- function(object, n, save_sims, conditions, cross,
       )
     },
     error = function(e) {
-      cli::cli_warn(c(
-        "!" = "Julia execution failed.",
-        "i" = "An error occurred while running the Julia script.",
-        ">" = "Error: {e[['message']]}"
-      ))
+      # ensemble() turns this into an error with the message below
       new_ensemble_stockflow(
         success = FALSE,
-        error_message = e[["message"]],
+        error_message = conditionMessage(e),
         script = script,
         object = object
       )

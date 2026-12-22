@@ -674,17 +674,92 @@ clean_vars <- function(vars) {
 #' clean_name("predator", as.data.frame(sfm)[["name"]])
 #'
 clean_name <- function(new, protected = NULL) {
-  # Make syntactically valid and unique names out of character vectors; Insight Maker allows names to be double, so make unique
-  protected_names_complete <- c(protected_names, as.character(stats::na.omit(protected)))
-  new_names <- make.names(c(protected_names_complete, trimws(new)), unique = TRUE)
-  # For Julia translation, remove names with a period
-  new_names <- gsub(".", "_", new_names, fixed = TRUE)
-  # This may cause overlap in names, so repeat
-  new_names <- make.names(new_names, unique = TRUE)
-  new_names <- gsub(".", "_", new_names, fixed = TRUE)
-  new_names <- make.names(new_names, unique = TRUE)[-seq_along(protected_names_complete)] # Remove protected names
+  protected <- c(protected_names, as.character(stats::na.omit(protected)))
+  # Syntactically valid R names, with periods replaced because Julia does not
+  # allow them in identifiers.
+  new <- gsub(".", "_", make.names(trimws(new)), fixed = TRUE)
+  # ".a" -> "_a" is not a valid name
+  new <- sub("^_", "X_", new)
+  # De-duplicate against the protected names and each other; suffixes use "_"
+  # (make.unique() also avoids suffixes that are already taken).
+  make.unique(c(protected, new), sep = "_")[-seq_along(protected)]
+}
 
-  new_names
+
+#' Abort when `...` contains arguments the function does not use
+#'
+#' Called at the top of functions that take `...` (S3 methods, wrappers that
+#' forward to [sim_settings()]) so that misspelled arguments are not silently
+#' swallowed. Unknown names get a "did you mean" hint against `valid`.
+#'
+#' @param dot_names Names of the arguments in `...` (`...names()` or
+#'   `names(list(...))`); `""` or `NA` for unnamed arguments.
+#' @param fn Name of the user-facing function, for the message.
+#' @param valid Argument names that exist (used for suggestions).
+#' @param allowed Names that may legitimately appear in `...`.
+#' @param call Execution environment of the user-facing function.
+#' @returns `NULL` invisibly; aborts otherwise.
+#' @noRd
+check_unknown_args <- function(dot_names, fn, valid = character(),
+                               allowed = character(),
+                               call = rlang::caller_env()) {
+  if (length(dot_names) == 0L) {
+    return(invisible(NULL))
+  }
+  dot_names[is.na(dot_names)] <- ""
+  bad <- dot_names[!dot_names %in% allowed]
+  if (length(bad) == 0L) {
+    return(invisible(NULL))
+  }
+
+  n_unnamed <- sum(!nzchar(bad))
+  named <- bad[nzchar(bad)]
+  candidates <- setdiff(unique(c(valid, allowed)), c("...", ""))
+
+  bullets <- character()
+  if (length(named) > 0L) {
+    noun <- if (length(named) == 1L) "argument" else "arguments"
+    bullets <- c(bullets, "x" = cli::format_inline(
+      "Unknown {noun} {.arg {named}} passed to {.fn {fn}}."
+    ))
+    for (nm in named) {
+      suggestion <- closest_name(nm, candidates)
+      if (!is.null(suggestion)) {
+        bullets <- c(bullets, "i" = cli::format_inline(
+          "Did you mean {.arg {suggestion}} instead of {.arg {nm}}?"
+        ))
+      }
+    }
+  }
+  if (n_unnamed > 0L) {
+    noun <- if (n_unnamed == 1L) "unnamed argument" else "unnamed arguments"
+    bullets <- c(bullets, "x" = cli::format_inline(
+      "{n_unnamed} {noun} passed to {.fn {fn}} could not be matched."
+    ), "i" = "Did you forget to name an argument?")
+  }
+  cli::cli_abort(c("Can't use all arguments.", bullets), call = call)
+}
+
+
+#' Closest candidate to a (misspelled) name
+#'
+#' @param x Single string.
+#' @param candidates Character vector to search.
+#' @param max_dist Maximum edit distance for a match.
+#' @returns The closest candidate, or `NULL` when none is close enough.
+#' @noRd
+closest_name <- function(x, candidates, max_dist = 2L) {
+  if (length(candidates) == 0L) {
+    return(NULL)
+  }
+  # Unique prefix match first (e.g. "col" -> "colors")
+  pre <- candidates[startsWith(candidates, x)]
+  if (length(pre) == 1L) {
+    return(pre)
+  }
+  d <- utils::adist(tolower(x), tolower(candidates))[1, ]
+  best <- which(d == min(d))
+  if (min(d) <= max_dist && length(best) == 1L) candidates[best] else NULL
 }
 
 

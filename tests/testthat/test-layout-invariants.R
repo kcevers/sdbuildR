@@ -106,14 +106,14 @@ test_that("random mutation sequences keep stock dSdt[] indices aligned", {
       silence(switch(op,
         add = {
           type <- sample(c("stock", "constant", "aux"), 1)
-          update(sfm, fresh, type = type, eqn = "1")
+          update(sfm, !!fresh, type = type, eqn = "1")
         },
         to_stock = change_type(sfm, sample(non_stocks, 1), new_type = "stock"),
         from_stock = change_type(sfm, sample(stocks, 1),
           new_type = sample(c("constant", "aux"), 1)
         ),
         discard = discard(sfm, sample(stocks, 1)),
-        rename = change_name(sfm, sample(names_all, 1), new_name = fresh)
+        rename = change_name(sfm, sample(names_all, 1), new_name = !!fresh)
       )),
       error = function(e) sfm
     )

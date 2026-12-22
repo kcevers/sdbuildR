@@ -5,7 +5,11 @@
 #' and timestep. Modify these specifications for an existing stock-and-flow model.
 #'
 #' @inheritParams update.stockflow
-#' @param method Integration method. Defaults to `"euler"`.
+#' @param method Integration method; see [sim_methods()] for the options. The
+#'   fixed-step methods (`"euler"`, `"rk2"`, `"rk4"`) take steps of exactly
+#'   `dt`; all other methods adapt their step size, taking steps of at most
+#'   `dt` (smaller where needed) with relative and absolute tolerances of
+#'   `1e-6`, in both R and Julia. Defaults to `"euler"`.
 #' @param start Start time of simulation. Defaults to `0`.
 #' @param stop End time of simulation. Defaults to `100`.
 #' @param dt Timestep of solver; controls simulation accuracy. Smaller = more
@@ -40,8 +44,11 @@
 #'   Use this to keep selected flows or auxiliaries without saving every model
 #'   variable. If specified, this overrides `only_stocks`. Pass `NULL`, `""`,
 #'   or an empty character vector to clear a previous `vars` setting.
-#' @param keep_nonnegative_stock If `TRUE`, keeps original non-negativity setting
-#'   of stocks. Defaults to `FALSE`.
+#' @param keep_nonnegative_stock If `TRUE`, stocks created with
+#'   `non_negative = TRUE` are kept from going below zero: when a step would take
+#'   such a stock below zero, its net change is limited so that it lands exactly
+#'   on zero. If `FALSE`, the `non_negative` property of stocks is ignored.
+#'   Defaults to `FALSE`.
 #' @param keep_nonnegative_flow If `TRUE`, keeps original non-negativity setting
 #'   of flows. Defaults to `TRUE`.
 #' @param save_sims If `TRUE`, individual simulations are retained in
@@ -62,8 +69,18 @@
 #'   `quant2`, ... in the order given. At least two unique values are required.
 #'   Defaults to `c(0.025, 0.975)`. Can be overridden per call via the
 #'   `quantiles` argument of [ensemble()].
-#' @param ... Reserved for future use. Passing unknown arguments (including the
-#'   removed `save_at` and `save_n`) raises an error.
+#' @param ... Not used. Unknown (e.g. misspelled) arguments raise an error that
+#'   suggests the closest valid argument.
+#'
+#' @section Random noise in flows:
+#' Random functions such as `rnorm()` in a flow are drawn anew at every
+#' evaluation of the model equations. To add white noise with intensity `sigma`
+#' to a flow, write `sigma * rnorm(1) / sqrt(dt)`: with `method = "euler"` this
+#' is the Euler-Maruyama scheme, so the size of the noise does not depend on
+#' `dt`. Without the `/ sqrt(dt)`, the noise shrinks as `dt` gets smaller. Use
+#' `method = "euler"` for such models: higher-order and adaptive methods
+#' evaluate the equations several times per step, each time with a new random
+#' draw, which changes the amount of noise.
 #'
 #' @returns A stock-and-flow model object of class [`stockflow`][stockflow]
 #' @concept simulate
@@ -128,21 +145,10 @@ sim_settings <- function(object,
   check_stockflow(object)
 
 
-  dots <- list(...)
-  if (length(dots) > 0) {
-    dot_names <- names(dots) %||% rep("", length(dots))
-    # legacy <- intersect(dot_names, c("save_at", "save_n"))
-    # if (length(legacy) > 0) {
-    #   cli::cli_abort(c(
-    #     "{.arg {legacy}} {?is/are} no longer supported.",
-    #     "i" = "Use {.arg save_by} (regular interval, mirrors {.code seq(by=)}), {.arg save_times} (explicit output times), or {.arg save_length} (number of output times, mirrors {.code seq(length.out=)}).",
-    #     ">" = "Replace {.code save_at = <interval>} with {.arg save_by}, {.code save_at = <vector>} with {.arg save_times}, and {.code save_n} with {.arg save_length}."
-    #   ))
-    # }
-    unknown <- dot_names[!nzchar(dot_names)] # dot_names[!nzchar(dot_names) | !dot_names %in% c("save_at", "save_n")]
-    cli::cli_abort(c(
-      "Unknown argument{?s} passed to {.fn sim_settings}: {.arg {unknown}}."
-    ))
+  if (...length() > 0L) {
+    check_unknown_args(...names() %||% rep("", ...length()), "sim_settings",
+      valid = names(formals(sim_settings))
+    )
   }
 
 

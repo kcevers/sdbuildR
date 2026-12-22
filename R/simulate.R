@@ -49,6 +49,10 @@ simulate.stockflow <- function(
 
   # Override sim_settings with any arguments passed via ...
   varargs <- list(...)
+  check_unknown_args(names(varargs) %||% rep("", length(varargs)), "simulate",
+    valid = names(formals(simulate.stockflow)),
+    allowed = setdiff(names(formals(sim_settings)), c("object", "..."))
+  )
   # Add seed if seed was passed
   if (!missing(seed)) {
     varargs <- c(list(seed = seed), varargs)
@@ -66,18 +70,57 @@ simulate.stockflow <- function(
   only_stocks <- output_args[["only_stocks"]]
   vars <- output_args[["vars"]]
 
-  if (tolower(object[["sim_settings"]][["language"]]) == "julia") {
-    return(simulate_julia(object,
+  sim <- if (tolower(object[["sim_settings"]][["language"]]) == "julia") {
+    simulate_julia(object,
       only_stocks = only_stocks,
       vars = vars,
       quiet = quiet
-    ))
-  } else if (tolower(object[["sim_settings"]][["language"]]) == "r") {
-    return(simulate_r(object,
+    )
+  } else {
+    simulate_r(object,
       only_stocks = only_stocks,
       vars = vars
-    ))
+    )
   }
+
+  if (!isTRUE(sim[["success"]])) {
+    abort_simulation_failed(sim)
+  }
+  sim
+}
+
+
+#' Signal a failed simulation
+#'
+#' Raises an error of class `sdbuildR_simulation_error` carrying the original
+#' error message. The failed simulation object (with the generated script) is
+#' attached as `sim`, so callers such as [verify()] can catch it and inspect it.
+#'
+#' @param sim Failed simulation object, as returned by `simulate_r()` or
+#'   `simulate_julia()`.
+#' @param what Noun for the message ("Simulation" or "Ensemble simulation").
+#' @param call Environment of the user-facing function.
+#' @noRd
+abort_simulation_failed <- function(sim, what = "Simulation",
+                                    call = rlang::caller_env()) {
+  language <- title_case_ascii(sim[["object"]][["sim_settings"]][["language"]] %||% "")
+  msg <- sim[["error_message"]] %||% "Unknown error."
+  # Julia stack traces can run to hundreds of lines; keep the informative top.
+  msg <- strsplit(paste(msg, collapse = "\n"), "\n", fixed = TRUE)[[1]]
+  msg <- msg[nzchar(trimws(msg))]
+  if (length(msg) > 12L) msg <- c(msg[1:12], "...")
+  # Error text is not cli markup (e.g. Julia's `Vector{Float64}`)
+  msg <- gsub("}", "}}", gsub("{", "{{", msg, fixed = TRUE), fixed = TRUE)
+  cli::cli_abort(
+    c(
+      "{what} failed in {language}.",
+      stats::setNames(msg, rep(" ", length(msg))),
+      "i" = "The generated script is in {.code rlang::last_error()$sim$script}."
+    ),
+    class = "sdbuildR_simulation_error",
+    sim = sim,
+    call = call
+  )
 }
 
 
@@ -593,8 +636,12 @@ as.data.frame.simulate_stockflow <- function(x,
                                              row.names = NULL, optional = FALSE,
                                              direction = "long",
                                              vars = NULL, type = NULL, ...) {
-  vars <- .expr_to_char(rlang::enexpr(vars))
+  vars <- .name_expr_to_char(rlang::enexpr(vars), rlang::caller_env(), arg = "vars")
   check_simulate_stockflow(x)
+  # stringsAsFactors is passed by data.frame()
+  check_unknown_args(...names() %||% rep("", ...length()), "as.data.frame",
+    valid = names(formals(as.data.frame.simulate_stockflow)), allowed = "stringsAsFactors"
+  )
 
   direction <- trimws(tolower(direction))
   if (!direction %in% c("long", "wide")) {

@@ -84,19 +84,22 @@ template_registry <- function() {
     ),
     list(
       name = "cusp",
-      version = "1.0.0",
+      version = "1.1.0",
       description = "Cusp catastrophe",
       build = function() {
+        # Noise: sigma * rnorm(1) / sqrt(dt) in a flow is Euler-Maruyama for
+        # sigma * dW, so its size does not depend on dt.
         stockflow() |>
           meta(name = "Cusp Catastrophe") |>
           sim_settings(method = "euler", stop = 500, time_units = "") |>
           update("x", "stock", eqn = .1) |>
           update("dxdt", "flow",
-            eqn = "a + b*x - x^3 + rnorm(1, dt)",
+            eqn = "a + b*x - x^3 + sigma * rnorm(1) / sqrt(dt)",
             to = "x"
           ) |>
           update("a", "constant", eqn = 2, label = "Normal variable") |>
-          update("b", "constant", eqn = 2, label = "Splitting variable")
+          update("b", "constant", eqn = 2, label = "Splitting variable") |>
+          update("sigma", "constant", eqn = 0.1, label = "Noise intensity")
       }
     ),
     list(

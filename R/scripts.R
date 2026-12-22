@@ -24,32 +24,6 @@ script_template <- function() {
 %(tstops_name)s = %(times_name)s[1]:%(timestep_name)s:%(times_name)s[2]
 %(saveat_name)s = %(saveat_expr)s\n",
 
-    # -- compile_nonneg_stocks -------------------------------------------------
-
-    nonneg_stocks_r = "
-# Ensure non-negativity of (selected) stocks
-%(nonneg_stock_name)s = which(names(%(initial_value_name)s) %in% c(%(nonneg_stock_names_quoted)s))
-
-# Define root function to be triggered when non-negative stocks go below 0
-%(rootfun_name)s <- function (%(time_name)s, %(state_name)s, %(parameter_name)s) {
-  return(ifelse(any(%(state_name)s[%(nonneg_stock_name)s] < 0), 0, 1))
-}
-
-# Set non-negative stocks to zero when root function is triggered
-%(eventfun_name)s <- function(%(time_name)s, %(state_name)s, %(parameter_name)s) {
-  %(state_name)s[%(state_name)s[%(nonneg_stock_name)s] < 0] = 0
-  return(%(state_name)s)
-}
-",
-    nonneg_root_arg_r = ",\n\t\t\t\tevents = list(func = %(eventfun_name)s, root = TRUE), rootfun = %(rootfun_name)s",
-    nonneg_check_root_r = "
-# Times at which non-negative stocks fell below 0
-attributes(%(sim_df_name)s)$troot
-
-# Values of non-negative stocks when root function was triggered
-attributes(%(sim_df_name)s)$valroot
-",
-
     # -- compile_funcs ----------------------------------------------------------
 
     funcs_r = "\n\n# User-specified funcs\n%(func_body)s\n",
@@ -116,7 +90,7 @@ end
 # Run ODE
 %(prob_name)s = ODEProblem(%(ode_func_name)s!, %(model_setup_name)s.%(initial_value_name)s, %(times_name)s, %(model_setup_name)s.%(parameter_name)s)
 
-%(solution_name)s = Base.invokelatest(solve, %(prob_name)s, %(method)s, dt = %(timestep_name)s, saveat = %(saveat_name)s, tstops = %(tstops_name)s, adaptive = false%(callback_arg)s)
+%(solution_name)s = Base.invokelatest(solve, %(prob_name)s, %(method)s, %(step_args)s%(callback_arg)s)
 ",
     post_ode_julia = "
 global %(sim_df_name)s, %(parameter_name)s, %(parameter_names)s, %(initial_value_name)s, %(initial_value_names)s
@@ -208,7 +182,7 @@ function %(ensemble_output_func)s(sol, %(ensemble_ctx)s)
 end
 
 %(ensemble_prob_name)s = EnsembleProblem(%(prob_name)s, prob_func = %(ensemble_func_name)s, output_func = %(ensemble_output_func)s)
-%(warmup_str)s%(solution_name)s = Base.invokelatest(solve, %(ensemble_prob_name)s, %(method)s%(threaded_str)s, dt = %(timestep_name)s, saveat = %(saveat_name)s, tstops = %(tstops_name)s, adaptive = false, trajectories = %(ensemble_total_n)s);
+%(warmup_str)s%(solution_name)s = Base.invokelatest(solve, %(ensemble_prob_name)s, %(method)s%(threaded_str)s, %(step_args)s, trajectories = %(ensemble_total_n)s);
     ",
 
     # -- compile_run_ode: Julia ensemble save dataframe -------------------------

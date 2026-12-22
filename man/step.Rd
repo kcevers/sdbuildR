@@ -20,7 +20,9 @@ Step interpolation function
 Create a step function that jumps from zero to a specified height at a specified time, and remains at that height until the end of the simulation time.
 }
 \details{
-Equivalent of Step() in Insight Maker
+Equivalent of Step() in Insight Maker. \code{step()} can be used in model
+equations, but is not exported, so that loading sdbuildR does not mask
+\code{\link[stats:step]{stats::step()}}. Call it directly as \code{sdbuildR:::step()}.
 }
 \examples{
 # Create a simple model with a step function
@@ -48,3 +50,4 @@ plot(sim)
 \code{\link[=ramp]{ramp()}}, \code{\link[=pulse]{pulse()}}, \code{\link[=seasonal]{seasonal()}}
 }
 \concept{input}
+\keyword{internal}

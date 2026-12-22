@@ -60,6 +60,107 @@
 }
 
 
+#' Convert a captured *name* argument to a character vector
+#'
+#' Like [.expr_to_char()], but calls other than `c()` are evaluated in `env`:
+#' a call can never be a variable name, so `paste0("k", i)` must mean its
+#' value. Bare symbols are still taken literally (`stock(sfm, prey)`).
+#'
+#' @param expr Expression captured by [rlang::enexpr()].
+#' @param env Environment to evaluate calls in (the user's).
+#' @param arg Argument name, for error messages.
+#' @return Character vector, or NULL.
+#' @noRd
+.name_expr_to_char <- function(expr, env, arg = "name") {
+  if (rlang::is_call(expr, "c")) {
+    return(unlist(lapply(rlang::call_args(expr), .name_expr_to_char,
+      env = env, arg = arg
+    ), use.names = FALSE))
+  }
+  if (rlang::is_call(expr)) {
+    val <- eval(expr, env)
+    if (is.null(val)) {
+      return(NULL)
+    }
+    if (!is.atomic(val) || !(is.character(val) || is.numeric(val))) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must evaluate to a character vector.",
+        "x" = "{.code {rlang::expr_deparse(expr)}} returned an object of class {.cls {class(val)}}."
+      ))
+    }
+    return(as.character(val))
+  }
+  .expr_to_char(expr)
+}
+
+
+#' Look up a user's R object of a given mode, without searching packages
+#'
+#' Walks from `env` up to (and including) the global environment, stopping at
+#' namespaces and base, so that e.g. `letters` or `pi` never count.
+#'
+#' @return The object, or NULL if not found or not of one of `modes`.
+#' @noRd
+.lookup_user_object <- function(nm, env, modes) {
+  e <- env
+  repeat {
+    if (identical(e, emptyenv()) || identical(e, baseenv()) || isNamespace(e)) {
+      return(NULL)
+    }
+    if (exists(nm, envir = e, inherits = FALSE)) {
+      val <- tryCatch(get(nm, envir = e, inherits = FALSE), error = function(err) NULL)
+      ok <- is.atomic(val) && length(val) > 0L && mode(val) %in% modes
+      return(if (ok) val else NULL)
+    }
+    if (identical(e, globalenv())) {
+      return(NULL)
+    }
+    e <- parent.env(e)
+  }
+}
+
+
+#' Warn when a bare symbol is probably meant to be an R object
+#'
+#' `stock(sfm, nm)` creates a variable called "nm" even if `nm <- "energy"`
+#' exists; `constant(sfm, k, eqn = i)` refers to a model variable `i` even if
+#' `i <- 2` exists. Both are by design (bare names are model names), but when
+#' such an R object exists the user most likely wanted its value.
+#'
+#' @param expr Captured expression; only bare symbols are checked.
+#' @param env The user's environment.
+#' @param arg `"name"` or `"eqn"`.
+#' @param skip Names that are known model names (no warning).
+#' @param modes Modes of R objects that trigger the warning.
+#' @noRd
+.warn_symbol_shadows_object <- function(expr, env, arg, skip = character(),
+                                        modes = "character") {
+  if (!rlang::is_symbol(expr)) {
+    return(invisible(NULL))
+  }
+  nm <- rlang::as_name(expr)
+  if (nm %in% skip) {
+    return(invisible(NULL))
+  }
+  val <- .lookup_user_object(nm, env, modes)
+  if (is.null(val)) {
+    return(invisible(NULL))
+  }
+  shown <- if (length(val) > 3L) c(utils::head(val, 3L), "...") else val
+
+  first <- if (arg == "name") {
+    "The bare name {.code {nm}} is used literally: the variable will be called {.val {nm}}."
+  } else {
+    "{.code eqn = {nm}} refers to a model variable {.val {nm}}, which does not exist (yet)."
+  }
+  cli::cli_warn(c(
+    "!" = first,
+    "i" = "There is also an R object {.code {nm}} with value {.val {shown}}.",
+    ">" = "To use its value, write {.code {arg} = !!{nm}}."
+  ))
+}
+
+
 # ==============================================================================
 # GUARD: detect accidental double-passing of stockflow object as variable name
 # ==============================================================================
@@ -1120,7 +1221,17 @@ lookup <- function(object, name,
 #' Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
 #'
 #' Columns not applicable to a variable type should be set to NA. See Examples for a complete demonstration.
-#' @param ... Additional arguments (currently unused).
+#' @param ... Not used; must be empty. All arguments after `type` must be named,
+#'   so that a misspelled argument (e.g. `eqm = 1`) is an error instead of being
+#'   ignored.
+#'
+#' @section Names and programmatic use:
+#' Bare names are taken literally: `stock(sfm, prey)` creates a variable called
+#' `prey`. Calls are evaluated, so `constant(sfm, paste0("k", i), eqn = 1)`
+#' creates `k1`, `k2`, ... in a loop. To use the value of an R object as a name or
+#' equation, inject it with `!!`: `stock(sfm, !!nm)`, `constant(sfm, k, eqn = !!i)`.
+#' A warning is given when a bare name is ambiguous, i.e. when an R object with
+#' that name exists but no model variable does.
 #'
 #' @returns A stock-and-flow model object of class [`stockflow`][stockflow]
 #' @seealso [stockflow()] to initialize a model, [`simulate()`][simulate.stockflow()] to simulate a model, and [summary()] to run model diagnostics. Variable-specific helper functions [stock()], [flow()], [constant()], [aux()], and [lookup()] are also available as wrappers around update() that set the "type" argument for convenience. Further helper functions for modifying models are [change_name()] to rename a variable, [change_type()] to change a variable's type, and [discard()] to remove a variable.
@@ -1214,6 +1325,7 @@ lookup <- function(object, name,
 #' sfm <- constant(sfm, "growth", eqn = 0.2)
 #'
 update.stockflow <- function(object, name, type = NULL,
+                             ...,
                              eqn = 0,
                              label = name,
                              doc = "",
@@ -1223,12 +1335,18 @@ update.stockflow <- function(object, name, type = NULL,
                              source = NULL,
                              interpolation = "linear",
                              extrapolation = "nearest",
-                             df = NULL, ...) {
+                             df = NULL) {
   # Basic checks
   if (missing(object)) {
     missing_arg("object")
   }
   check_stockflow(object)
+
+  # Arguments after `type` must be named; anything in `...` is a typo or a
+  # positional argument that would otherwise be ignored.
+  check_unknown_args(...names() %||% rep("", ...length()), "update",
+    valid = names(formals(update.stockflow))
+  )
 
   # Handle data frame input
   if (!is.null(df)) {
@@ -1244,13 +1362,33 @@ update.stockflow <- function(object, name, type = NULL,
   # --- NSE: capture and deparse expressions before evaluation ----------------
   # Allows bare symbols and expressions: update(object, pop, eqn = a * b)
   # Use !! for injection from variables: update(object, !!my_name, "stock")
+  # Name arguments that are calls (e.g. paste0("k", i)) are evaluated: a call
+  # can never be a variable name.
+  env <- rlang::caller_env()
   name_expr <- rlang::enexpr(name)
-  .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
-  if (!missing(eqn)) eqn <- .expr_to_char(rlang::enexpr(eqn))
-  if (!missing(to)) to <- .expr_to_char(rlang::enexpr(to))
-  if (!missing(from)) from <- .expr_to_char(rlang::enexpr(from))
-  if (!missing(source)) source <- .expr_to_char(rlang::enexpr(source))
+  .check_name_not_stockflow(name_expr, env)
+  name <- .name_expr_to_char(name_expr, env)
+  if (!missing(eqn)) {
+    eqn_expr <- rlang::enexpr(eqn)
+    eqn <- .expr_to_char(eqn_expr)
+  }
+  if (!missing(to)) to <- .name_expr_to_char(rlang::enexpr(to), env)
+  if (!missing(from)) from <- .name_expr_to_char(rlang::enexpr(from), env)
+  if (!missing(source)) source <- .name_expr_to_char(rlang::enexpr(source), env)
+
+  # Warn when a bare symbol is probably meant to be an R object (Reviewer: the
+  # symbol `nm` silently became a variable called "nm").
+  var_names_before <- object[["variables"]][["name"]]
+  .warn_symbol_shadows_object(name_expr, env,
+    arg = "name", skip = var_names_before, modes = "character"
+  )
+  if (!missing(eqn)) {
+    .warn_symbol_shadows_object(eqn_expr, env,
+      arg = "eqn",
+      skip = c(var_names_before, name, "t", "dt", "pi", "TRUE", "FALSE", "T", "F", "Inf", "NaN", "NA"),
+      modes = c("numeric", "character", "logical")
+    )
+  }
 
   passed_arg <- setdiff(names(match.call()[-1]), c("object", "df"))
   args <- mget(passed_arg)
@@ -1522,8 +1660,8 @@ change_name <- function(object, name, new_name) {
   # NSE: allow bare symbols, e.g., change_name(object, old, new_name = new)
   name_expr <- rlang::enexpr(name)
   .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
-  new_name <- .expr_to_char(rlang::enexpr(new_name))
+  name <- .name_expr_to_char(name_expr, rlang::caller_env())
+  new_name <- .name_expr_to_char(rlang::enexpr(new_name), rlang::caller_env(), arg = "new_name")
 
   new_name <- .validate_name_arg(new_name, arg_name = "new_name")
 
@@ -1612,8 +1750,8 @@ change_type <- function(object, name, new_type) {
   # NSE: allow bare symbols, e.g., change_type(object, delta, new_type = aux)
   name_expr <- rlang::enexpr(name)
   .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
-  new_type <- .expr_to_char(rlang::enexpr(new_type))
+  name <- .name_expr_to_char(name_expr, rlang::caller_env())
+  new_type <- .name_expr_to_char(rlang::enexpr(new_type), rlang::caller_env(), arg = "new_type")
 
   new_type <- .validate_type_arg(new_type, arg_name = "new_type")
 
@@ -1744,7 +1882,7 @@ discard <- function(object, name, remove_references = c("to", "from", "source", 
   # NSE: allow bare symbols, e.g., discard(object, population)
   name_expr <- rlang::enexpr(name)
   .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
+  name <- .name_expr_to_char(name_expr, rlang::caller_env())
 
   # Determine if names are variables
   check_var_existence(name, object[["variables"]][["name"]])

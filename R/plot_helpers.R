@@ -341,11 +341,20 @@ plotly_theme <- function(font_family = getOption("sdbuildR.font_family", default
 #' @param defaults Named list of default values for optional parameters.
 #'   Keys should match parameter names (e.g., "main", "xlab", "ylab").
 #'
+#' @param call Environment of the plot method, for the error message. Unknown
+#'   arguments in `dots` (anything other than the defaults, `xlim` and `ylim`)
+#'   are an error, with a suggestion from the method's own arguments.
+#'
 #' @returns List with finalized parameter values, using provided values from dots
 #'   where available, otherwise defaults.
 #' @noRd
 #'
-extract_plot_params <- function(dots, defaults) {
+extract_plot_params <- function(dots, defaults, call = rlang::caller_env()) {
+  check_unknown_args(names(dots) %||% rep("", length(dots)), "plot",
+    valid = names(formals(sys.function(sys.parent()))),
+    allowed = c(names(defaults), "xlim", "ylim"),
+    call = call
+  )
   result <- defaults
 
   for (name in names(defaults)) {

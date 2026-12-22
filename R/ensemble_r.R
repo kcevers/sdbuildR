@@ -243,11 +243,8 @@ ensemble_r <- function(object, n, save_sims, conditions, cross,
       }
     },
     error = function(e) {
-      cli::cli_warn(c(
-        "!" = "An error occurred during R ensemble simulation.",
-        "i" = "Error: {e[['message']]}"
-      ))
-      structure(list(), error_message = e[["message"]])
+      # ensemble() turns this into an error with the message below
+      structure(list(), error_message = conditionMessage(e))
     }
   )
 

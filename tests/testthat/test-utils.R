@@ -74,6 +74,22 @@ test_that("clean_name() replaces literal periods after make.names()", {
   expect_equal(clean_name(c("Rate.One", "has space")), c("Rate_One", "has_space"))
 })
 
+test_that("clean_name() never produces periods and uses minimal suffixes", {
+  # Reviewer example: the old implementation returned "x_1_1.1"
+  expect_equal(clean_name("x", c("x", "x_1", "x_1_1")), "x_2")
+  expect_equal(clean_name(c("a b", "a.b", "a_b")), c("a_b", "a_b_1", "a_b_2"))
+  expect_equal(clean_name("if"), "if_")
+  expect_equal(clean_name(".a"), "X_a")
+  expect_equal(clean_name("x", "x"), "x_1")
+  # Names that are already fine are kept
+  expect_equal(clean_name(c("prey", "predator")), c("prey", "predator"))
+
+  out <- clean_name(c("a.b", "a b", "a_b", "1x", "...", "t", "dt"))
+  expect_false(any(grepl(".", out, fixed = TRUE)))
+  expect_equal(anyDuplicated(out), 0L)
+  expect_true(all(make.names(out) == out))
+})
+
 test_that("parse_args() preserves nested commas, strings, and empty values", {
   expect_equal(parse_args('a, c(1, 2), "x,y", fun(b, c)'), c("a", "c(1, 2)", '"x,y"', "fun(b, c)"))
   expect_equal(parse_args(""), "")

@@ -157,7 +157,7 @@ find_newly_defined_var <- function(eqn) {
 #' dependencies(sfm)
 #'
 dependencies <- function(object, name = NULL, type = NULL, reverse = FALSE) {
-  name <- .expr_to_char(rlang::enexpr(name))
+  name <- .name_expr_to_char(rlang::enexpr(name), rlang::caller_env())
   check_stockflow(object)
 
   # Check for mutually exclusive parameters

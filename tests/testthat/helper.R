@@ -344,7 +344,7 @@ expect_stock_indices_aligned <- function(sfm) {
   stocks <- sfm[["variables"]][sfm[["variables"]][["type"]] == "stock", ]
   expect_equal(
     stocks[["sum_name"]],
-    paste0("dSdt[", seq_len(nrow(stocks)), "]"),
+    sprintf("dSdt[%d]", seq_len(nrow(stocks))),
     info = paste0(
       "Stock dSdt[] indices must match state-vector order. Stocks: ",
       paste(stocks[["name"]], collapse = ", ")

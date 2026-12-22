@@ -191,16 +191,50 @@ export_desolve_ <- function(object) {
   seed <- object[["sim_settings"]][["seed"]]
   seed_str <- if (is_defined(seed)) paste0("set.seed(", seed, ")") else ""
 
-  paste0(c(
-    "library(deSolve)",
-    seed_str,
+  body <- c(
     object[["assemble"]][["times"]],
     object[["assemble"]][["funcs"]],
-    object[["assemble"]][["nonneg_stocks"]][["func_def"]],
     object[["assemble"]][["ode"]],
     object[["assemble"]][["static"]][["script"]],
     run_ode
+  )
+
+  paste0(c(
+    "library(deSolve)",
+    seed_str,
+    inline_runtime_helpers(paste(body, collapse = "\n")),
+    body
   ), collapse = "\n")
+}
+
+
+#' Definitions of the sdbuildR equation helpers a script uses
+#'
+#' Generated code calls helpers such as `step()`, `pulse()` or `hill()`, which
+#' live in the sdbuildR namespace. A standalone script needs their definitions,
+#' which are self-contained (see `R/sdbuildR_custom_func.R`).
+#'
+#' @param script Generated R code.
+#' @returns Character string with the definitions, or `""` if none are used.
+#' @noRd
+inline_runtime_helpers <- function(script) {
+  helpers <- c(
+    "round_IM", "logit", "expit", "rbool", "rdist", "indexof", "length_IM",
+    "contains_IM", "ramp", "pulse", "step", "seasonal", "nonnegative", "rem",
+    "mod", "%REM%", "logistic", "sigmoid", "hill", "ricker", "saveat_func"
+  )
+  used <- intersect(helpers, all.names(parse(text = script, keep.source = FALSE)))
+  if ("%REM%" %in% used) used <- union("rem", used)
+  if (length(used) == 0L) {
+    return("")
+  }
+  ns <- asNamespace("sdbuildR")
+  defs <- vapply(used, function(nm) {
+    fun <- get(nm, envir = ns)
+    attr(fun, "srcref") <- NULL
+    paste0("`", nm, "` <- ", paste(deparse(fun), collapse = "\n"))
+  }, character(1))
+  paste0("\n# Helper functions from sdbuildR\n", paste(defs, collapse = "\n\n"), "\n")
 }
 
 .fmt_num <- function(x) {

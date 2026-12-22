@@ -7,7 +7,7 @@
 #'
 #' @returns Rounded value
 #' @concept convenience
-#' @export
+#' @noRd
 #'
 #' @examples
 #' round_IM(.5) # 1
@@ -100,7 +100,7 @@ rdist <- function(a, b) {
 #'
 #' @returns Index, integer
 #' @concept convenience
-#' @export
+#' @noRd
 #'
 #' @examples
 #' indexof(c("a", "b", "c"), "b") # 2
@@ -136,7 +136,7 @@ indexof <- function(haystack, needle) {
 #'
 #' @returns The number of elements in x if x is a vector; the number of characters in x if x is a string
 #' @concept convenience
-#' @export
+#' @noRd
 #'
 #' @examples
 #' length_IM(c("a", "b", "c")) # 3
@@ -159,7 +159,7 @@ length_IM <- function(x) {
 #'
 #' @returns Logical value
 #' @concept convenience
-#' @export
+#' @noRd
 #'
 #' @examples
 #' contains_IM(c("a", "b", "c"), "d") # FALSE
@@ -396,13 +396,15 @@ pulse <- function(times, start, height = 1, width = 1, repeat_interval = NULL) {
 #'
 #' Create a step function that jumps from zero to a specified height at a specified time, and remains at that height until the end of the simulation time.
 #'
-#' Equivalent of Step() in Insight Maker
+#' Equivalent of Step() in Insight Maker. `step()` can be used in model
+#' equations, but is not exported, so that loading sdbuildR does not mask
+#' [stats::step()]. Call it directly as `sdbuildR:::step()`.
 #'
 #' @param times Vector of simulation times
 #' @param start Start time of step
 #' @param height Height of step, defaults to 1
 #'
-#' @export
+#' @keywords internal
 #' @returns Step interpolation function
 #' @seealso [ramp()], [pulse()], [seasonal()]
 #' @concept input
@@ -581,7 +583,6 @@ mod <- function(a, b) {
 }
 
 
-#' @export
 #' @concept convenience
 #' @rdname rem_mod
 `%REM%` <- function(a, b) {
@@ -877,7 +878,7 @@ ricker <- function(x, location = 1, upper = 1, shape = 1, a = NULL, b = NULL) {
 #' @returns Interpolated data.frame. The data frame has columns \code{time} followed by
 #'   one column per variable.
 #' @concept internal
-#' @export
+#' @noRd
 #' @examples
 #' # Recommended: Use save_by in sim_settings() to downsample simulations
 #' sfm <- stockflow("sir") |> sim_settings(dt = 0.01, save_by = 1)

@@ -69,6 +69,10 @@ verify.stockflow <- function(object, test = NULL, ...) {
 
   # Override sim_settings with any arguments passed via ...
   varargs <- list(...)
+  check_unknown_args(names(varargs) %||% rep("", length(varargs)), "verify",
+    valid = names(formals(verify.stockflow)),
+    allowed = setdiff(names(formals(sim_settings)), c("object", "..."))
+  )
   if (length(varargs) > 0) {
     object <- do.call(sim_settings, c(list(object), varargs))
   }
@@ -161,7 +165,10 @@ verify.stockflow <- function(object, test = NULL, ...) {
     }
 
     # simulate() takes care of seed handling internally, so we don't need to do anything special here for reproducibility
-    sim_cache[[j_idx]] <- simulate(obj_for_cond)
+    # A failed simulation is reported as a failed test, not as an error.
+    sim_cache[[j_idx]] <- tryCatch(simulate(obj_for_cond),
+      sdbuildR_simulation_error = function(e) e[["sim"]]
+    )
   }
 
   # Evaluate each test against the single simulation for its condition.
@@ -1015,8 +1022,12 @@ as.data.frame.verify_stockflow <- function(x, row.names = NULL, optional = FALSE
                                            condition = NULL,
                                            vars = NULL, type = NULL,
                                            ...) {
-  vars <- .expr_to_char(rlang::enexpr(vars))
+  vars <- .name_expr_to_char(rlang::enexpr(vars), rlang::caller_env(), arg = "vars")
   check_verify_stockflow(x)
+  # stringsAsFactors is passed by data.frame()
+  check_unknown_args(...names() %||% rep("", ...length()), "as.data.frame",
+    valid = names(formals(as.data.frame.verify_stockflow)), allowed = "stringsAsFactors"
+  )
 
   which <- .clean_which_verify(which)
 

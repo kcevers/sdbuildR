@@ -290,7 +290,7 @@ test_that("plot.simulate_stockflow() with custom colors vector", {
   custom_colors <- stats::setNames(rainbow(length(vars)), vars)
   expected_colors <- stats::setNames(unname(custom_colors), label_names)
 
-  pl_colors <- plot(sim, colors = custom_colors, alpha = 1)
+  pl_colors <- plot(sim, colors = custom_colors)
   expect_plotly(pl_colors)
   traces <- plotly_traces(pl_colors)
   expect_equal(length(traces[["name"]]), length(label_names))

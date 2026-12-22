@@ -336,39 +336,85 @@ compile_static <- function(object, language,
 #' @returns List with necessary scripts for ensuring non-negative stocks
 #'
 compile_nonneg_stocks <- function(object, language) {
-  keep_nonnegative_stock <- object[["sim_settings"]][["keep_nonnegative_stock"]]
-  nonneg_stocks <- empty_nonneg_stocks()
-  scripts <- prep_script_template()
+  # Non-negative stocks are enforced inside the ODE function in both languages
+  # (see nonneg_stock_guards()); deSolve root functions are not used because
+  # deSolve ignores them for its fixed-step methods (euler, rk4).
+  empty_nonneg_stocks()
+}
 
 
-  if (language == "R") {
-    # Non-negative stocks
-    stock_df <- object[["variables"]][object[["variables"]][["type"]] == "stock", ]
-    nonneg_idx <- which(stock_df[["non_negative"]])
-
-    if (keep_nonnegative_stock && length(nonneg_idx) > 0) {
-      nonneg_stock_names <- stock_df[nonneg_idx, "name"]
-      quoted_names <- paste0("'", nonneg_stock_names, "'", collapse = ", ")
-
-      func_def <- fmt_script("nonneg_stocks", "R",
-        nonneg_stock_names_quoted = quoted_names
-      )
-
-      root_arg <- scripts[["nonneg_root_arg_r"]][["template"]]
-
-      check_root <- scripts[["nonneg_check_root_r"]][["template"]]
-
-      nonneg_stocks[["func_def"]] <- func_def
-      nonneg_stocks[["root_arg"]] <- root_arg
-      nonneg_stocks[["check_root"]] <- check_root
-    }
+#' Statements that keep non-negative stocks from going below zero
+#'
+#' For each stock with `non_negative = TRUE` (when
+#' `sim_settings(keep_nonnegative_stock = TRUE)`), limit its net change so that
+#' one step of size `dt` cannot take it below zero: if `S + dS * dt < 0`, set
+#' `dS = -S / dt`. With Euler this is exactly "clamp the stock at zero", the
+#' Insight Maker / Vensim convention; the same rule is used in R and Julia.
+#'
+#' @param object Stock-and-flow model.
+#' @param language "R" or "Julia".
+#' @returns Character vector of statements (empty if none apply).
+#' @noRd
+nonneg_stock_guards <- function(object, language) {
+  if (!isTRUE(object[["sim_settings"]][["keep_nonnegative_stock"]])) {
+    return(character(0))
   }
+  stocks <- get_variables_by_type(object, "stock")
+  keep <- vapply(stocks[["non_negative"]], isTRUE, logical(1))
+  if (!any(keep)) {
+    return(character(0))
+  }
+  name <- stocks[["name"]][keep]
+  change <- stocks[["sum_name"]][keep]
+  dt <- P[["timestep_name"]]
+  # `S + dt * (-S / dt)` is 0 only up to rounding and can come out as -1e-17,
+  # which would make e.g. a user's `all(S >= 0)` unit test fail. Removing
+  # slightly less than all of S keeps the stock >= 0 exactly.
+  if (language == "R") {
+    sprintf("if (%s + %s * %s < 0) %s <- -%s / %s * (1 - 1e-12)", name, change, dt, change, name, dt)
+  } else {
+    sprintf("if (%s + %s * %s < 0) %s = -%s / %s * (1 - 1e-12) end", name, change, dt, change, name, dt)
+  }
+}
 
-  #    else if (language == "Julia"){
-  #   **check: not supported in julia or inline?
-  # }
 
-  nonneg_stocks
+#' Statements that make the equations see non-negative stocks as >= 0
+#'
+#' The guard in [nonneg_stock_guards()] lands a stock on zero up to rounding,
+#' so the state can be -1e-17. Equations such as `sqrt(S)` must not see that
+#' (NaN in R, DomainError in Julia), so non-negative stocks are read as
+#' `max(S, 0)` at the top of the ODE function.
+#' @noRd
+nonneg_stock_reads <- function(object, language) {
+  if (!isTRUE(object[["sim_settings"]][["keep_nonnegative_stock"]])) {
+    return(character(0))
+  }
+  stocks <- get_variables_by_type(object, "stock")
+  keep <- vapply(stocks[["non_negative"]], isTRUE, logical(1))
+  name <- stocks[["name"]][keep]
+  if (length(name) == 0L) {
+    return(character(0))
+  }
+  if (language == "R") {
+    sprintf("%s <- max(%s, 0)", name, name)
+  } else {
+    sprintf("%s = max(%s, 0.0)", name, name)
+  }
+}
+
+
+#' Append non-negativity guards to the stock-change block of the ODE
+#' @noRd
+append_nonneg_guards <- function(stock_change_str, object, language, sep) {
+  guards <- nonneg_stock_guards(object, language)
+  if (length(guards) == 0L) {
+    return(stock_change_str)
+  }
+  paste0(
+    stock_change_str, sep, sep,
+    "# Keep non-negative stocks from going below zero", sep,
+    paste0(guards, collapse = sep)
+  )
 }
 
 
@@ -405,11 +451,41 @@ compile_run_ode <- function(
 
     script <- fmt_script("run_ode", language,
       method = object[["sim_settings"]][["method"]],
+      step_args = julia_step_args(object[["sim_settings"]][["method"]]),
       callback_arg = callback_arg
     )
   }
 
   script
+}
+
+
+#' Step-size arguments for a Julia `solve()` call
+#'
+#' The classic fixed-step methods (the counterparts of deSolve's euler, rk2 and
+#' rk4) take exactly one step of `dt` at a time. All other methods are
+#' adaptive, configured as deSolve configures them when `ode()` gets a `times`
+#' grid of spacing `dt`: steps no larger than `dt` (deSolve's default `hmax`),
+#' landing on every grid point, with `rtol = atol = 1e-6`. On smooth models
+#' this reduces to the fixed-step tableau, so e.g. BS3 matches deSolve's
+#' ode23; on stiff models the step can shrink instead of blowing up, as it did
+#' when adaptive methods were forced to fixed steps.
+#'
+#' @param method Julia solver, e.g. `"Euler()"`.
+#' @param saveat Julia expression for the save times.
+#' @returns String of keyword arguments, without leading comma.
+#' @noRd
+julia_step_args <- function(method, saveat = P[["saveat_name"]]) {
+  fixed_step <- c("Euler()", "RK4()", "Heun()", "Midpoint()")
+  args <- paste0(
+    "dt = ", P[["timestep_name"]], ", saveat = ", saveat,
+    ", tstops = ", P[["tstops_name"]]
+  )
+  if (gsub("\\s", "", method) %in% fixed_step) {
+    paste0(args, ", adaptive = false")
+  } else {
+    paste0(args, ", dtmax = ", P[["timestep_name"]], ", reltol = 1e-6, abstol = 1e-6")
+  }
 }
 
 
@@ -509,8 +585,6 @@ compile_ode <- function(object,
                         language,
                         is_ensemble = FALSE,
                         vars = NULL) {
-  keep_nonnegative_stock <- object[["sim_settings"]][["keep_nonnegative_stock"]]
-
   ordering <- object[["assemble"]][["ordering"]]
   static <- object[["assemble"]][["static"]]
   intermediaries <- object[["assemble"]][["intermediaries"]]
@@ -522,6 +596,13 @@ compile_ode <- function(object,
   dynamic <- gather_dynamic_equations(object, ordering, separator = "\n\t\t")
   dynamic_eqn <- dynamic$eqns
   dynamic_eqn_str <- dynamic$str
+  nonneg_reads <- nonneg_stock_reads(object, language)
+  if (length(nonneg_reads) > 0L) {
+    dynamic_eqn_str <- paste0(
+      "# Non-negative stocks\n\t\t", paste0(nonneg_reads, collapse = "\n\t\t"),
+      "\n\t\t", dynamic_eqn_str
+    )
+  }
 
   if (language == "R") {
     # Sum change in stock equations
@@ -529,6 +610,7 @@ compile_ode <- function(object,
 
     # Compile stock changes in one string
     stock_change_str <- paste0(stock_change, collapse = "\n\t\t")
+    stock_change_str <- append_nonneg_guards(stock_change_str, object, "R", "\n\t\t")
 
     # Get names of summed change in stocks from data frame
     stock_df_all <- object[["variables"]][object[["variables"]][["type"]] == "stock", ]
@@ -589,38 +671,7 @@ compile_ode <- function(object,
     # Sum change in stock equations
     stock_change <- gather_stock_changes(object, assign_op = lang$assign_op, language = language)
     stock_change_str <- paste0(stock_change, collapse = "\n\t")
-
-    # Non-negative stocks
-    stock_vars_df <- get_variables_by_type(object, "stock")
-    nonneg_stocks <- stock_vars_df[["non_negative"]] |> unlist()
-    add_nonneg <- any(nonneg_stocks) & keep_nonnegative_stock
-
-    if (add_nonneg) {
-      # Create if-statement to keep selected stocks non-negative
-      nonneg_str <- lapply(
-        seq_len(nrow(stock_vars_df)),
-        function(i) {
-          x <- as.list(stock_vars_df[i, ])
-          if (x[["non_negative"]]) {
-            sprintf(
-              "if (%s * %s + %s < 0) %s = %s/%s end",
-              x[["sum_name"]], P[["timestep_name"]], x[["name"]],
-              x[["sum_name"]], x[["name"]], P[["timestep_name"]]
-            )
-          } else {
-            return(NULL)
-          }
-        }
-      ) |> compact_()
-
-      # Format complete string with explanation
-      stock_change_str <- paste0(
-        stock_change_str,
-        "\n\n\t# Prevent ", paste0(names(nonneg_str), collapse = ", "),
-        " from turning negative\n\t",
-        paste0(nonneg_str, collapse = "\n\t")
-      )
-    }
+    stock_change_str <- append_nonneg_guards(stock_change_str, object, "Julia", "\n\t")
 
     unpack_state_str <- paste0(
       paste0(names(stock_change), collapse = ", "),

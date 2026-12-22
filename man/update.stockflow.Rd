@@ -9,6 +9,7 @@
   object,
   name,
   type = NULL,
+  ...,
   eqn = 0,
   label = name,
   doc = "",
@@ -20,8 +21,7 @@
   source = NULL,
   interpolation = "linear",
   extrapolation = "nearest",
-  df = NULL,
-  ...
+  df = NULL
 )
 }
 \arguments{
@@ -30,6 +30,10 @@
 \item{name}{Variable name. Accepts a bare symbol (e.g., \code{population}), a string (\code{"population"}), or a vector via \code{c()} (e.g., \code{c(a, b)} or \code{c("a", "b")}). Use \verb{!!} to inject from a variable.}
 
 \item{type}{Type of building block(s); accepts a bare symbol or string. One of \code{stock}, \code{flow}, \code{constant}, \code{aux}, \code{lookup}, or \code{func}. Does not need to be specified to modify an existing variable.}
+
+\item{...}{Not used; must be empty. All arguments after \code{type} must be named,
+so that a misspelled argument (e.g. \code{eqm = 1}) is an error instead of being
+ignored.}
 
 \item{eqn}{Equation (or initial value in the case of stocks). Accepts a bare expression (e.g., \code{a * b + 1}), a string (\code{"a * b + 1"}), or a numeric value. Use \verb{!!} to inject from a variable. Defaults to \code{0}.}
 
@@ -67,8 +71,6 @@ Optional columns for all types: 'label', 'doc', 'non_negative'
 Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
 
 Columns not applicable to a variable type should be set to NA. See Examples for a complete demonstration.}
-
-\item{...}{Additional arguments (currently unused).}
 }
 \value{
 A stock-and-flow model object of class \code{\link{stockflow}}
@@ -126,6 +128,16 @@ stock(sfm, !!my_name, eqn = 100)
 The \code{label}, \code{doc},  \code{non_negative}, \code{xpts}, \code{ypts},
 \code{interpolation}, and \code{extrapolation} arguments are not affected by NSE
 and are evaluated normally.
+}
+
+\section{Names and programmatic use}{
+
+Bare names are taken literally: \code{stock(sfm, prey)} creates a variable called
+\code{prey}. Calls are evaluated, so \code{constant(sfm, paste0("k", i), eqn = 1)}
+creates \code{k1}, \code{k2}, ... in a loop. To use the value of an R object as a name or
+equation, inject it with \verb{!!}: \code{stock(sfm, !!nm)}, \code{constant(sfm, k, eqn = !!i)}.
+A warning is given when a bare name is ambiguous, i.e. when an R object with
+that name exists but no model variable does.
 }
 
 \examples{

@@ -687,6 +687,17 @@ meta <- function(object, name = "My Model", caption = "My Model Description",
   check_stockflow(object)
 
   argg <- list(...)
+  # `...` takes custom entries, but they must be named, and a near-miss of a
+  # standard field ("autor") is almost certainly a typo.
+  standard <- setdiff(names(formals(meta)), c("object", "..."))
+  custom <- names(argg) %||% rep("", length(argg))
+  custom[is.na(custom)] <- ""
+  typo <- vapply(custom, function(nm) {
+    nzchar(nm) && !is.null(closest_name(nm, standard, max_dist = 1L))
+  }, logical(1))
+  if (any(!nzchar(custom)) || any(typo)) {
+    check_unknown_args(custom[!nzchar(custom) | typo], "meta", valid = standard)
+  }
   if (!missing(name)) argg$name <- name
   if (!missing(caption)) argg$caption <- caption
   if (!missing(created)) argg$created <- created
@@ -793,9 +804,13 @@ as.data.frame.stockflow <- function(x,
                                     row.names = NULL, optional = FALSE,
                                     vars = NULL, type = NULL,
                                     properties = NULL, ...) {
-  vars <- .expr_to_char(rlang::enexpr(vars))
+  vars <- .name_expr_to_char(rlang::enexpr(vars), rlang::caller_env(), arg = "vars")
   check_stockflow(x)
   sfm <- x
+  # stringsAsFactors is passed by data.frame()
+  check_unknown_args(...names() %||% rep("", ...length()), "as.data.frame",
+    valid = names(formals(as.data.frame.stockflow)), allowed = "stringsAsFactors"
+  )
   rm(x)
 
   # Check for mutually exclusive parameters

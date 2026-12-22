@@ -7,9 +7,9 @@
 compare_models(sfm1, sfm2)
 }
 \arguments{
-\item{sfm1}{A stock-and-flow model of class \code{\link{stockflow}}.}
+\item{sfm1}{A stock-and-flow model of class \code{\link[=stockflow]{stockflow}}.}
 
-\item{sfm2}{A stock-and-flow model of class \code{\link{stockflow}}.}
+\item{sfm2}{A stock-and-flow model of class \code{\link[=stockflow]{stockflow}}.}
 }
 \value{
 An object of class \code{compare_stockflow} (a list) containing:

@@ -141,6 +141,20 @@ test_that("install_julia_env() works", {
   # skip_if(interactive())
   skip_if_no_internet()
 
+  # Install into a temporary directory, never the user's real environment: this
+  # test removes the environment, and an interrupted or offline run would
+  # otherwise leave the user without one. Packages come from the shared Julia
+  # depot, so this mostly re-resolves rather than re-downloads.
+  tmp_env <- withr::local_tempdir("sdbuildR-julia-env-")
+  local_mocked_bindings(julia_env_dir = function() tmp_env)
+  withr::defer({
+    # The Julia session was pointed at the temporary environment; make the next
+    # use_julia() start fresh against the real one.
+    try(JuliaConnectoR::stopJulia(), silent = TRUE)
+    .sdbuildR_env[["jl"]][["env_checked"]] <- FALSE
+    .sdbuildR_env[["jl"]][["initialized"]] <- FALSE
+  })
+
   manifest_exists <- function() {
     file.exists(file.path(julia_env_dir(), "Manifest.toml"))
   }

@@ -14,7 +14,7 @@ and a default meta. If specified, \code{template} should be one of:
 \item \strong{logistic_model}: Population growth with carrying capacity (v1.0.0)
 \item \strong{sir}: Epidemic model (Susceptible-Infected-Recovered) (v1.0.0)
 \item \strong{predator_prey}: Lotka-Volterra dynamics (v1.0.0)
-\item \strong{cusp}: Cusp catastrophe (v1.0.0)
+\item \strong{cusp}: Cusp catastrophe (v1.1.0)
 \item \strong{crielaard2022}: Eating behavior (doi: 10.1037/met0000484) (v1.0.0)
 \item \strong{coffee_cup}: Temperature equilibration (Meadows) (v1.0.0)
 \item \strong{bank_account}: Compound interest (Meadows) (v1.0.0)

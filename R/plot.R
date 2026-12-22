@@ -517,6 +517,9 @@ plot.stockflow <- function(x,
                            arrowhead_dependency = "open",
                            ...) {
   check_stockflow(x)
+  check_unknown_args(...names() %||% rep("", ...length()), "plot",
+    valid = names(formals(plot.stockflow))
+  )
 
   if (!is.logical(show_eqn) || length(show_eqn) != 1 || is.na(show_eqn)) {
     cli::cli_abort(c(

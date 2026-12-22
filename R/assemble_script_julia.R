@@ -76,10 +76,10 @@ simulate_julia <- function(object,
       )
     },
     error = function(e) {
-      warning("\nAn error occurred while running the Julia script.")
+      # simulate() turns this into an error with the message below
       new_simulate_stockflow(
         success = FALSE,
-        error_message = e[["message"]],
+        error_message = conditionMessage(e),
         script = script,
         object = object
       )
@@ -355,11 +355,10 @@ compile_run_ode_ensemble <- function(object, ensemble_pars, static, only_stocks)
     warmup_str <- paste0(
       "# Warm-up: pre-compile solver to avoid GC crash during threaded JIT\n",
       "solve(", P[["prob_name"]], ", ",
-      object[["sim_settings"]][["method"]],
-      ", dt = ", P[["timestep_name"]],
-      ", saveat = [", P[["times_name"]], "[2]]",
-      ", tstops = ", P[["tstops_name"]],
-      ", adaptive = false)\n",
+      object[["sim_settings"]][["method"]], ", ",
+      julia_step_args(object[["sim_settings"]][["method"]],
+        saveat = paste0("[", P[["times_name"]], "[2]]")
+      ), ")\n",
       "GC.gc()\n\n"
     )
   } else {
@@ -372,6 +371,7 @@ compile_run_ode_ensemble <- function(object, ensemble_pars, static, only_stocks)
     intermediaries_callback = intermediaries_callback,
     intermediaries_remake = intermediaries_remake,
     method = object[["sim_settings"]][["method"]],
+    step_args = julia_step_args(object[["sim_settings"]][["method"]]),
     threaded_str = ifelse(ensemble_pars[["threaded"]], ", EnsembleThreads()", ""),
     warmup_str = warmup_str,
     use_with_rng_open = use_with_rng_open,

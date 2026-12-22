@@ -197,6 +197,10 @@ ensemble <- function(object,
     }
     varargs[["verbose"]] <- NULL
   }
+  check_unknown_args(names(varargs) %||% rep("", length(varargs)), "ensemble",
+    valid = names(formals(ensemble)),
+    allowed = setdiff(names(formals(sim_settings)), c("object", "..."))
+  )
   if (!missing(central)) varargs[["central"]] <- central
   if (!missing(spread)) varargs[["spread"]] <- spread
   if (!missing(quantiles)) varargs[["quantiles"]] <- quantiles
@@ -278,6 +282,11 @@ ensemble <- function(object,
       "i" = "Ensemble simulations support {.code 'R'} and {.code 'Julia'}.",
       ">" = "Set via {.fn sim_settings}(object, language = {.code 'R'}) or {.code 'Julia'}."
     ))
+  }
+
+  if (!isTRUE(out[["success"]])) {
+    out[["object"]] <- out[["object"]] %||% object
+    abort_simulation_failed(out, what = "Ensemble simulation")
   }
 
   # Echo the user-facing summary choices back on the object (mirroring how
@@ -602,8 +611,12 @@ as.data.frame.ensemble_stockflow <- function(
   vars = NULL, type = NULL,
   ...
 ) {
-  vars <- .expr_to_char(rlang::enexpr(vars))
+  vars <- .name_expr_to_char(rlang::enexpr(vars), rlang::caller_env(), arg = "vars")
   check_ensemble_stockflow(x)
+  # stringsAsFactors is passed by data.frame()
+  check_unknown_args(...names() %||% rep("", ...length()), "as.data.frame",
+    valid = names(formals(as.data.frame.ensemble_stockflow)), allowed = "stringsAsFactors"
+  )
 
   which <- .clean_which(which)
 

@@ -1,3 +1,56 @@
+# sdbuildR (development version)
+
+## Breaking changes
+
+* Misspelled or unknown arguments are now an error instead of being silently
+  ignored, with a suggestion for the closest valid argument (e.g.
+  `update(sfm, x, eqm = 5)`: "Did you mean `eqn`?"). This applies to
+  `update()`, `sim_settings()`, `simulate()`, `ensemble()`, `verify()`, the
+  `plot()` and `as.data.frame()` methods, and near-misses of the standard fields
+  in `meta()`. In `update()`, all arguments after `type` must now be named.
+
+* `simulate()` and `ensemble()` now raise an error (class
+  `sdbuildR_simulation_error`) when the simulation fails, showing the original
+  error message. Previously they gave a generic warning and returned an object
+  with `success = FALSE`. `verify()` still reports a failed simulation as a
+  failed test.
+
+* `step()` is no longer exported, so loading sdbuildR no longer masks
+  `stats::step()`. It can still be used in model equations. The Insight Maker
+  helpers `round_IM()`, `indexof()`, `length_IM()`, `contains_IM()`, `%REM%` and
+  `saveat_func()` are no longer exported either.
+
+* Name arguments (`name`, `to`, `from`, `source`, `vars`, ...) that are calls are
+  now evaluated, so `constant(sfm, paste0("k", i), eqn = 1)` creates `k1`, `k2`,
+  ... in a loop. Bare names are still taken literally, but a warning is given
+  when an R object of the same name exists and no model variable does
+  (e.g. `nm <- "energy"; stock(sfm, nm)`), pointing to `!!nm`.
+
+## Bug fixes
+
+* `clean_name()` no longer produces names containing periods (e.g. `x_1_1.1`)
+  and uses the smallest free suffix (`x_2`).
+
+* Non-negative stocks (`sim_settings(keep_nonnegative_stock = TRUE)`) failed in R
+  ("object 'init' not found") and oscillated instead of staying at zero in Julia.
+  Both backends now use the same rule: a step that would take the stock below
+  zero lands it on zero, and equations always see the stock as `>= 0`.
+
+* Adaptive solvers in Julia (e.g. `Tsit5()`, `Rosenbrock23()`) now adapt their
+  step size. They were forced to fixed steps of `dt`, which could make a
+  simulation blow up where the same model ran fine in R. They now use the same
+  settings as deSolve: steps of at most `dt` and tolerances of `1e-6`.
+
+* The noise term in the `cusp` template was scaled such that its size depended
+  on `dt`; it is now `sigma * rnorm(1) / sqrt(dt)`. See the new "Random noise in
+  flows" section of `?sim_settings`.
+
+* `export_model(format = "deSolve")` now includes the definitions of the
+  sdbuildR helper functions a model uses (e.g. `step()`, `pulse()`), so the
+  exported script runs without sdbuildR.
+
+* The tests no longer remove and reinstall the user's Julia environment.
+
 # sdbuildR 2.2.3
 
 * `import_insightmaker()`, `url_to_insightmaker()`, and `insightmaker_to_json()` now fail gracefully, e.g., when internet is not available.

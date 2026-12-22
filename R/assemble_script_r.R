@@ -58,11 +58,10 @@ simulate_r <- function(object,
       )
     },
     error = function(e) {
-      warning("\nAn error occurred while running the R script.")
-
+      # simulate() turns this into an error with the message below
       new_simulate_stockflow(
         success = FALSE,
-        error_message = e[["message"]],
+        error_message = conditionMessage(e),
         script = script,
         object = object
       )
