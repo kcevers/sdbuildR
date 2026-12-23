@@ -136,7 +136,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ "$RESULT" = "success" ]; then
-            verdict="R CMD check passes with Julia $VERSION on Ubuntu, Windows and macOS. If you want CI to use it, update the pinned Julia version in R-CMD-check.yaml, pkgdown.yaml and test-coverage.yaml."
+            verdict="R CMD check passes with Julia $VERSION on Ubuntu, Windows and macOS. If you want CI to use it, update the pinned Julia version in R-CMD-check.yaml, julia-packages-check.yaml, pkgdown.yaml and test-coverage.yaml."
           else
             verdict="R CMD check with Julia $VERSION: **$RESULT**. sdbuildR may not work with this release; see the logs."
           fi
