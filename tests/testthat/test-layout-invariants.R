@@ -71,15 +71,15 @@ test_that("incrementally built model compiles identically to a fresh rebuild", {
     change_type("delta", new_type = "stock") |>
     update("extra", type = "stock", eqn = "1")
 
-  script_incremental <- compile(sfm, filepath_sim = "sim.csv")$script
+  code_incremental <- julia_script(sfm)[c("model", "setup")]
 
   # Force a full rebuild: recompute the generated columns of the variables
   # table from scratch, and forget the recently assembled models
   sfm_fresh <- .prepare_model_for_assembly(sfm)
   the_assembled[["models"]] <- NULL
-  script_fresh <- compile(sfm_fresh, filepath_sim = "sim.csv")$script
+  code_fresh <- julia_script(sfm_fresh)[c("model", "setup")]
 
-  expect_identical(script_incremental, script_fresh)
+  expect_identical(code_incremental, code_fresh)
 })
 
 # --- Property / fuzz: random mutation sequences preserve alignment -----------

@@ -30,6 +30,12 @@
   called `nm`) and for equations (e.g. `constant(sfm, "k", eqn = i)` refers to a
   variable `i`).
 
+* Julia no longer offers solvers for stiff models. `Rosenbrock23()`, and the
+  deSolve methods that were translated to it (`lsode`, `lsodes`, `bdf`,
+  `bdf_d`, `vode`, `daspk`, `radau`, `impAdams`, `impAdams_d` and the `irk`
+  methods), now switch to `Tsit5()` with a warning when simulating in Julia.
+  Simulate stiff models in R.
+
 ## Julia setup
 
 * sdbuildR now keeps a Julia environment per Julia minor version, so updating
@@ -37,12 +43,18 @@
   environment built for another version. When the running Julia has no
   environment yet, `use_julia()` offers to set it up in an interactive session,
   and otherwise stops with a message to run `install_julia_env()`. Environments
-  for other Julia versions are removed once the new one is ready; set
-  `SDBUILDR_KEEP_JULIA_ENVS=true` to keep them. An existing environment is moved
-  to the new layout, without rebuilding it.
+  for other Julia versions are removed once the new one is ready. An existing
+  environment is moved to the new layout, without rebuilding it.
 
 * `use_julia(restart = TRUE)` checks the environment again, so that switching
   Julia versions before restarting (e.g. with `JULIAUP_CHANNEL`) is picked up.
+
+* The Julia environment is smaller: sdbuildR now installs SystemDynamicsBuildR.jl,
+  which brings the solvers and other packages it needs, and Tables, which
+  JuliaConnectoR needs. CSV, DataFrames, DiffEqCallbacks and
+  OrdinaryDiffEqRosenbrock are no longer installed: 115 packages instead of 165.
+  After updating sdbuildR, `use_julia()` offers to update the environment, or
+  asks to run `install_julia_env()` when not run interactively.
 
 ## Faster model building
 
@@ -61,6 +73,23 @@
   to 1.8 times faster; with RK4, which evaluates the model four times per step,
   up to 1.1 times.
 
+## Faster simulations
+
+* Julia simulations no longer generate and run a script each time. sdbuildR
+  now sends the code of the model to SystemDynamicsBuildR.jl, which compiles
+  the model once and reuses it as long as its equations stay the same, also
+  when only the values of constants or initial values change. The results come
+  back in a binary file instead of a CSV file. For the JD-R template, running
+  `simulate()` again takes 0.03 s instead of 0.7 s, the first `simulate()` in a
+  session 0.8 s instead of 3.6 s, and `ensemble(n = 50)` 0.4 s instead of 4.4 s.
+  Julia ensembles now also gain from more threads: with 4, `ensemble(n = 1000)`
+  takes 1.5 s instead of 6.9 s.
+
+* In R, the generated model function no longer evaluates its equations with
+  `with()`, so that R can compile them, and no longer filters the values to
+  save at each step. Simulating the JD-R template takes 0.8 to 1.0 s instead of
+  1.2 to 1.5 s.
+
 ## Bug fixes
 
 * `clean_name()` no longer produces names containing periods (e.g. `x_1_1.1`)
@@ -71,7 +100,7 @@
   Both backends now use the same rule: a step that would take the stock below
   zero lands it on zero, and equations always see the stock as `>= 0`.
 
-* Adaptive solvers in Julia (e.g. `Tsit5()`, `Rosenbrock23()`) now adapt their
+* Adaptive solvers in Julia (e.g. `Tsit5()`, `BS3()`) now adapt their
   step size. They were forced to fixed steps of `dt`, which could make a
   simulation blow up where the same model ran fine in R. They now use the same
   settings as deSolve: steps of at most `dt` and tolerances of `1e-6`.
@@ -102,9 +131,29 @@
   Julia, seeded simulations of such models give different results than before,
   and the stocks no longer depend on whether the flows are saved.
 
+* Julia ignored `only_stocks = TRUE`, the default: `simulate()` also returned
+  the flows and auxiliaries, and `simulate()` and `ensemble()` computed them for
+  saving. They now return only the stocks, as in R, without that extra work.
+
 * Seeded ensembles in Julia now give the same results whatever the number of
   Julia threads, as each simulation gets its own seed. Before, the results
   depended on how the simulations were divided over the threads.
+
+* In Julia, `ensemble()` no longer fails as a whole when one simulation fails.
+  As in R, simulations that fail are left out of the results and the summary
+  statistics, with a warning that gives their number and the first error;
+  `ensemble()` stops with an error only if all of them fail.
+
+* When the Julia solver stops early (e.g. because a stock becomes infinite),
+  `simulate()` and `ensemble()` now say so in a warning, and give `NaN` for the
+  times it did not reach.
+
+* In Julia models, a function of the model with the name of an R function (e.g.
+  `beta()`) was translated as that R function. The model's own function is now
+  called.
+
+* `simulate()` and `ensemble()` in Julia no longer say "Julia session is
+  already initialized" at every run.
 
 * Julia models now give `NaN` where R does, instead of stopping with an error:
   for `sqrt()`, `log()`, `log2()`, `log10()`, `log1p()`, `asin()`, `acos()`,
@@ -115,8 +164,10 @@
   Julia's `log()` takes the base first, and `log(x, base = b)` failed.
   `nrow()`, `ncol()`, `choose()`, `factorial()` and `atan2()` failed, and so
   did `log()`, `log1p()`, the hyperbolic functions, `%%` and `%/%` on vectors.
-  `gamma()`, `beta()` and their relatives, and `factorial()` of a number that
-  is not whole, are not available in Julia models.
+  `gamma()`, `lgamma()`, `beta()`, `lbeta()` and `lfactorial()` failed; they
+  now give R's results, also for negative numbers (e.g. `NaN` for
+  `gamma(-1)`). `max()` and `min()` of a vector and a number (e.g.
+  `max(x, 0)`) failed.
 
 * In Julia models, `%%`, `%/%`, `%REM%`, `%in%` and `!` now follow R's order of
   operations: `a + b %% c` was computed as `(a + b) %% c`, and `!a == b` as

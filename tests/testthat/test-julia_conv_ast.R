@@ -94,7 +94,7 @@ test_that("operators keep R's grouping where Julia's order of operations differs
 test_that("functions that Julia defines differently use R's version", {
   vnames <- julia_ast_vnames()
 
-  # NaN outside the domain, as in R (see inst/r_functions.jl)
+  # NaN outside the domain, as in R (see src/r_functions.jl in SystemDynamicsBuildR.jl)
   expect_equal(convert_eqn_ast_julia("sqrt(a)", vnames), "r_sqrt.(a)")
   expect_equal(convert_eqn_ast_julia("asin(a)", vnames), "r_asin.(a)")
   # R's log() takes the base second, Julia's first
@@ -109,19 +109,31 @@ test_that("functions that Julia defines differently use R's version", {
   # A second argument goes after the first
   expect_equal(convert_eqn_ast_julia("nrow(a)", vnames), "size(a, 1)")
   expect_equal(convert_eqn_ast_julia("ncol(a)", vnames), "size(a, 2)")
+  # R's gamma functions, which are NaN or Inf at the poles
+  expect_equal(convert_eqn_ast_julia("gamma(a)", vnames), "r_gamma.(a)")
+  expect_equal(convert_eqn_ast_julia("lgamma(a)", vnames), "r_lgamma.(a)")
+  expect_equal(convert_eqn_ast_julia("beta(a, b)", vnames), "r_beta.(a, b)")
+  expect_equal(convert_eqn_ast_julia("lbeta(a, b)", vnames), "r_lbeta.(a, b)")
+  expect_equal(convert_eqn_ast_julia("lfactorial(a)", vnames), "r_lfactorial.(a)")
 })
 
-test_that("the functions inst/r_functions.jl defines are protected names", {
+test_that("the model's own functions take precedence over R's", {
+  vnames <- structure(c("a", "b", "beta"), functions = "beta")
+  expect_equal(convert_eqn_ast_julia("beta(a, b)", vnames), "beta(a, b)")
+  expect_equal(convert_eqn_ast_julia("base::beta(a, b)", vnames), "r_beta.(a, b)")
+  # A constant with the name of a function does not hide the function, as in R
+  vnames <- c("a", "b", "beta")
+  expect_equal(convert_eqn_ast_julia("beta(a, b)", vnames), "r_beta.(a, b)")
+})
+
+test_that("the R functions of SystemDynamicsBuildR.jl are protected names", {
   # The translated equations call them, so a model variable cannot shadow them
-  lines <- readLines(system.file("r_functions.jl", package = "sdbuildR"))
-  one_line <- grep("^[A-Za-z_][A-Za-z0-9_!]*\\(.*\\)\\s*=(?!=)", lines, value = TRUE, perl = TRUE)
-  blocks <- grep("^function\\s+", lines, value = TRUE)
-  helpers <- c(
-    sub("\\(.*$", "", one_line),
-    sub("^function\\s+([A-Za-z_][A-Za-z0-9_!]*).*$", "\\1", blocks)
-  )
-  expect_true(all(c("r_sqrt", "r_na_lookup") %in% helpers))
-  expect_true(all(helpers %in% protected_names))
+  expect_true(all(c(
+    "r_sqrt", "r_log", "r_pow", "r_gamma", "r_lgamma", "r_beta", "r_lbeta",
+    "r_factorial", "r_lfactorial", "r_choose", "r_na_lookup"
+  ) %in% protected_names))
+  # As are the names of the model and setup functions' arguments
+  expect_true(all(c("sdbuildR_values", "sdbuildR_recorder") %in% protected_names))
 })
 
 test_that("control flow and function definitions translate", {
@@ -129,15 +141,15 @@ test_that("control flow and function definitions translate", {
 
   expect_equal(
     convert_eqn_ast_julia("if (a) b else c", vnames),
-    "if a\nb\nelse\nc\nend"
+    "if a\n    b\nelse\n    c\nend"
   )
   expect_equal(
     convert_eqn_ast_julia("for (i in 1:n) { s <- s + i }", c(vnames, "s")),
-    "for i in 1:n\ns = s .+ i\nend"
+    "for i in 1:n\n    s = s .+ i\nend"
   )
   expect_equal(
     convert_eqn_ast_julia("while (x > 1) { x <- x / 2 }", vnames),
-    "while x .> 1.0\nx = x ./ 2.0\nend"
+    "while x .> 1.0\n    x = x ./ 2.0\nend"
   )
   # name = function(...) {...} becomes a named Julia function definition
   out <- convert_eqn_ast_julia("f = function(x, p = 2) { return(x^p) }", vnames)

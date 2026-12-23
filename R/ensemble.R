@@ -12,11 +12,17 @@
 #' pass `save_sims = TRUE` via `...` in [ensemble()].
 #' Note that returning individual simulations can consume a lot of memory for large ensembles.
 #'
-#' For simulations in Julia, the ensemble can be run in parallel using multiple threads
-#' by setting `nthreads` in [use_julia()]. For simulations in R, use
-#' [future::plan()] to control parallel execution.
+#' For simulations in Julia, the ensemble runs on one thread by default. To run
+#' simulations in parallel, start Julia with more threads, e.g.
+#' `use_julia(nthreads = 4)`, and leave some of your computer's cores free for
+#' other work. For simulations in R, use [future::plan()] to control parallel
+#' execution.
 #'
 #' To create a reproducible ensemble simulation, set a seed using [sim_settings()].
+#'
+#' A simulation that fails with an error is left out of the results and the
+#' summary statistics, with a warning; if all simulations fail, `ensemble()`
+#' stops with an error.
 #'
 #' If you do not see any variation within a condition of the ensemble (i.e., the
 #' confidence bands are virtually non-existent), there are likely no random
@@ -96,7 +102,7 @@
 #'    containing data.frame with the constant parameters used in the ensemble.}
 #'  \item{script}{Script used for the ensemble simulation. In R, one script
 #'    per condition; if the ensemble failed, the script of the condition that
-#'    failed.}
+#'    failed. In Julia, the code of the model, which all conditions share.}
 #'  \item{duration}{Duration of the simulation in seconds.}
 #'  \item{...}{Other parameters passed to ensemble}
 #'  }
@@ -461,6 +467,27 @@ normalize_ensemble_conditions <- function(object, conditions, cross) {
     conditions = conditions[sort(names(conditions))],
     n_conditions = n_conditions
   )
+}
+
+
+#' The conditions of an ensemble, one row per condition
+#'
+#' @inheritParams ensemble
+#' @param conditions Conditions, as normalize_ensemble_conditions() returns them.
+#'
+#' @returns Data frame with a column per variable that the conditions vary, in
+#'   alphabetical order, or `NULL` without conditions.
+#' @noRd
+ensemble_grid <- function(conditions, cross) {
+  if (is.null(conditions)) {
+    return(NULL)
+  }
+  grid <- if (cross) {
+    expand.grid(conditions, KEEP.OUT.ATTRS = FALSE)
+  } else {
+    as.data.frame(conditions)
+  }
+  grid[, sort(names(grid)), drop = FALSE]
 }
 
 

@@ -262,13 +262,7 @@ install_julia_env(remove = TRUE)
 
 sdbuildR keeps a separate Julia environment for each Julia minor version (e.g. one for 1.12 and one for 1.13). When you start a Julia version that has no environment yet, `use_julia()` asks whether to set one up; this takes a few minutes. In a script or a document being knitted, it stops with a message to run `install_julia_env()` instead, so nothing is downloaded without you asking.
 
-Once the environment for the new version is ready, sdbuildR removes its environments for other Julia versions, so they don't pile up. If you switch back and forth between Julia versions, for example to test a model with both, set this in your `.Renviron` file to keep them:
-
-```
-SDBUILDR_KEEP_JULIA_ENVS=true
-```
-
-Each version then needs to be set up only once.
+Once the environment for the new version is ready, sdbuildR removes its environments for other Julia versions, so they don't pile up.
 
 ### Advanced: Using multiple Julia versions
 

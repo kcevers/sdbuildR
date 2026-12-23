@@ -4,8 +4,7 @@
 #' compute. The names (in this order) define the column order of the summary
 #' output. The user-facing `central`/`spread` choices in [ensemble()] resolve to
 #' a subset of these via `resolve_ensemble_stats()`. The Julia backend mirrors
-#' this catalog (see `ensemble_summ` in SystemDynamicsBuildR.jl); it also defines
-#' a `var` statistic, which the R side no longer requests.
+#' this catalog (see `STATISTICS` in src/run.jl of SystemDynamicsBuildR.jl).
 #'
 #' @noRd
 ensemble_stat_funs <- function() {
@@ -147,19 +146,8 @@ ensemble_r <- function(object, n, save_sims, conditions, cross,
   start_t <- Sys.time()
 
   # Build conditions grid
-  if (!is.null(conditions)) {
-    if (cross) {
-      cond_grid <- expand.grid(conditions, KEEP.OUT.ATTRS = FALSE)
-    } else {
-      cond_grid <- as.data.frame(conditions)
-    }
-    # Sort columns alphabetically (conditions was already sorted)
-    cond_grid <- cond_grid[, sort(names(cond_grid)), drop = FALSE]
-    cond_matrix <- cbind(condition = seq_len(nrow(cond_grid)), cond_grid)
-  } else {
-    cond_grid <- NULL
-    cond_matrix <- NULL
-  }
+  cond_grid <- ensemble_grid(conditions, cross)
+  cond_matrix <- if (!is.null(cond_grid)) cbind(condition = seq_len(nrow(cond_grid)), cond_grid)
 
   # Use parallel apply only if the user configured an active future plan with
   # more than one worker.

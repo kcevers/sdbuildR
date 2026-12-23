@@ -106,7 +106,9 @@ ode_fixed_step <- function(func, y, times, parms, method) {
     while (k < n_times && times[[k]] < t) k <<- k + 1L
     if (t == times[[k]]) {
       kept_y[[k]] <<- y
-      kept_out[[k]] <<- unlist(res[-1L])
+      # `[<-` with list() keeps a NULL (nothing to save) in place; `[[<-` would
+      # remove the element, which takes time for each step
+      kept_out[k] <<- list(unlist(res[-1L]))
     }
     res[1L]
   }

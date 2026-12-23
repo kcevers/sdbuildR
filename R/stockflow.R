@@ -64,15 +64,14 @@ empty_assemble <- function() {
     eqn_cache = NULL, # per-variable memoized R->Julia translations
     ordering = NULL, # Contains deps_by_name for incremental updates
     funcs = "",
+    # R: the parts of the script that do not depend on the run
     times = "",
     static = list(script = "", par_names = character(0)),
     nonneg_stocks = empty_nonneg_stocks(),
+    # R: the model function of the last run; Julia: the model code
     ode = "",
-    callback = "",
-    run = "",
-    post = "",
+    # Julia: the auxiliaries and flows the model function records
     intermediaries = list(),
-    ensemble = list(),
     summary = NULL, # cached diagnostics result
     unit_tests = list(deps = NULL) # cached unit test dependencies (positionally indexed)
   )

@@ -83,9 +83,7 @@ test_that("R funcs are cached in assemble", {
 
 # Julia Script Assembly Tests ---------------------------------------------------
 
-test_that("pre_assemble_components() caches all Julia script components", {
-  skip_if_julia_not_ready()
-
+test_that("pre_assemble_components() caches the Julia model code", {
   sfm <- stockflow("sir") |>
     sim_settings(language = "Julia", start = 0, stop = 10, dt = 0.1) |>
     pre_assemble_components()
@@ -97,8 +95,20 @@ test_that("pre_assemble_components() caches all Julia script components", {
   expect_equal(length(sfm$assemble), length(empty_assemble()))
   expect_setequal(names(sfm$assemble), names(empty_assemble()))
 
-  expect_true(nzchar(sfm$assemble$times))
-  expect_true(nzchar(sfm$assemble$static$script))
+  # The model function, which records the auxiliaries and flows; the parts of
+  # the R script are not made
+  expect_match(sfm$assemble$ode, "function sdbuildR_ode!(", fixed = TRUE)
+  expect_match(sfm$assemble$ode, "SystemDynamicsBuildR.record!(", fixed = TRUE)
+  expect_equal(sfm$assemble$intermediaries$names, c("new_infections", "new_recoveries"))
+  expect_equal(sfm$assemble$times, "")
+  expect_equal(sfm$assemble$static$script, "")
+
+  # Switching language leaves nothing of the other language
+  sfm_r <- pre_assemble_components(sim_settings(sfm, language = "R"))
+  expect_true(nzchar(sfm_r$assemble$times))
+  expect_equal(sfm_r$assemble$intermediaries, list())
+  sfm_jl <- pre_assemble_components(sim_settings(sfm_r, language = "Julia"))
+  expect_equal(sfm_jl$assemble$times, "")
 })
 
 test_that("Julia script components persist through simulation", {
@@ -130,8 +140,6 @@ test_that("Julia script components persist through simulation", {
 })
 
 test_that("Julia and R have identical assemble structure fields", {
-  skip_if_julia_not_ready()
-
   sfm_r <- stockflow("sir") |>
     sim_settings(language = "R", start = 0, stop = 10, dt = 0.1) |>
     pre_assemble_components()

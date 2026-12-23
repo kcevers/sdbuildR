@@ -444,11 +444,14 @@ test_that("remove_unused_julia_envs() removes environments for other Julia versi
   expect_equal(ls_root(), "v1.13")
   expect_equal(julia_env_versions(), "1.13")
 
-  # Kept on request, except the old layout's files, which nothing reads.
+  # Kept on request, with the old layout's files, for an older sdbuildR.
   root <- make_root()
   withr::local_envvar(SDBUILDR_KEEP_JULIA_ENVS = "true")
-  expect_equal(remove_unused_julia_envs(keep = file.path(root, "v1.13"), quiet = TRUE), character())
-  expect_setequal(ls_root(), c("v1.11", "v1.12", "v1.13"))
+  expect_no_message(
+    expect_equal(remove_unused_julia_envs(keep = file.path(root, "v1.13")), character())
+  )
+  expect_setequal(ls_root(), c("Manifest.toml", "v1.11", "v1.12", "v1.13"))
+  unlink(file.path(root, "Manifest.toml"))
 
   # Nothing is removed when the environment in use lives elsewhere, as in the tests.
   withr::local_envvar(SDBUILDR_KEEP_JULIA_ENVS = NA)
@@ -460,17 +463,18 @@ test_that("remove_unused_julia_envs() removes environments for other Julia versi
 test_that("an environment in the old layout is moved into its version folder", {
   root <- withr::local_tempdir()
   local_mocked_bindings(julia_env_root = function() root)
+  withr::local_envvar(SDBUILDR_KEEP_JULIA_ENVS = NA)
+  files <- c("Project.toml", "Manifest.toml", "env_meta.dcf")
+  write_legacy <- function() {
+    writeLines("[deps]", file.path(root, "Project.toml"))
+    writeLines('julia_version = "1.12.7"', file.path(root, "Manifest.toml"))
+    writeLines("sdbuildR_version: 2.2.3", file.path(root, "env_meta.dcf"))
+  }
 
-  writeLines("[deps]", file.path(root, "Project.toml"))
-  writeLines('julia_version = "1.12.7"', file.path(root, "Manifest.toml"))
-  writeLines("sdbuildR_version: 2.2.3", file.path(root, "env_meta.dcf"))
-
+  write_legacy()
   expect_true(migrate_legacy_julia_env())
   expect_equal(list.files(root), "v1.12")
-  expect_setequal(
-    list.files(file.path(root, "v1.12")),
-    c("Project.toml", "Manifest.toml", "env_meta.dcf")
-  )
+  expect_setequal(list.files(file.path(root, "v1.12")), files)
 
   # Nothing left to move
   expect_false(migrate_legacy_julia_env())
@@ -482,6 +486,16 @@ test_that("an environment in the old layout is moved into its version folder", {
     readLines(file.path(root, "v1.12", "Manifest.toml")),
     'julia_version = "1.12.7"'
   )
+
+  # With SDBUILDR_KEEP_JULIA_ENVS=true it is copied, so an older sdbuildR that
+  # uses the old layout keeps its environment.
+  unlink(file.path(root, c(files, "v1.12")), recursive = TRUE)
+  write_legacy()
+  withr::local_envvar(SDBUILDR_KEEP_JULIA_ENVS = "true")
+  expect_true(migrate_legacy_julia_env())
+  expect_setequal(list.files(root), c(files, "v1.12"))
+  expect_setequal(list.files(file.path(root, "v1.12")), files)
+  expect_false(migrate_legacy_julia_env())
 })
 
 test_that("install_julia_env(remove = TRUE) removes all versions, and only sdbuildR's", {

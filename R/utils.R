@@ -80,20 +80,6 @@ validate_json_path <- function(path, add_fileext = TRUE) {
 }
 
 
-#' Read a simulation-output CSV written by the Julia backend
-#'
-#' Thin wrapper around [data.table::fread()] used to read the data, init,
-#' constants and summary files produced by Julia simulations and ensembles, with
-#' consistent NA handling, returned as a plain data.frame.
-#'
-#' @param path File path to read.
-#' @returns A data.frame.
-#' @noRd
-#'
-read_sim_csv <- function(path) {
-  as.data.frame(data.table::fread(path, na.strings = c("", "NA")))
-}
-
 #' Normalize user-supplied keywords against a synonym table
 #'
 #' Lowercases and trims each element, then maps recognised synonyms to their
@@ -817,6 +803,19 @@ closest_name <- function(x, candidates, max_dist = 2L) {
 #' @returns Vector with names of model variables
 get_model_var <- function(object) {
   object[["variables"]][["name"]]
+}
+
+
+#' Names of model variables, for translating equations
+#'
+#' @inheritParams update.stockflow
+#'
+#' @noRd
+#' @returns get_model_var(), with the names of the custom functions and lookups,
+#'   which a call refers to before R's functions, in attribute `functions`.
+translation_var_names <- function(object) {
+  vars <- object[["variables"]]
+  structure(vars[["name"]], functions = vars[["name"]][vars[["type"]] %in% c("func", "lookup")])
 }
 
 

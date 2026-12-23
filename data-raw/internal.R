@@ -1,12 +1,14 @@
 # Use specific GitHub release version of SystemDynamicsBuildR (rather than main/ or dev/)
 use_github_release <- TRUE
+# Or a local copy of SystemDynamicsBuildR.jl, e.g. before its release is on GitHub
+jl_pkg_path <- Sys.getenv("SDBUILDR_JULIA_PKG_PATH")
 
 # Names of variables and functions
 P <- list(
   debug = FALSE,
   insightmaker_version = 40, # version sdbuildR was made with
   jl_pkg_name = "SystemDynamicsBuildR",
-  jl_pkg_version_github_release = "0.4.0", # required version SystemDynamicsBuildR
+  jl_pkg_version_github_release = "0.5.0", # required version SystemDynamicsBuildR
   model_setup_name = "model_setup",
   func_name = "func",
   initial_value_name = "init",
@@ -346,16 +348,23 @@ get_syntax_julia <- function() {
       "cummin", "r_cummin", "syntax1", "", "", FALSE,
       "diff", "r_diff", "syntax1", "", "", FALSE,
       "rep", "r_rep", "syntax1", "", "", FALSE,
-      # R accepts any number in these, Julia only integers (see inst/r_functions.jl)
+      # R accepts any number in these, Julia only integers, and R's are NaN or Inf
+      # at the poles (see src/r_functions.jl in SystemDynamicsBuildR.jl)
       "factorial", "r_factorial", "syntax1", "", "", TRUE,
+      "lfactorial", "r_lfactorial", "syntax1", "", "", TRUE,
       "choose", "r_choose", "syntax1", "", "", TRUE,
+      "gamma", "r_gamma", "syntax1", "", "", TRUE,
+      "lgamma", "r_lgamma", "syntax1", "", "", TRUE,
+      "beta", "r_beta", "syntax1", "", "", TRUE,
+      "lbeta", "r_lbeta", "syntax1", "", "", TRUE,
       "trimws", "strip", "syntax1", "", "", TRUE,
       "abs", "abs", "syntax1", "", "", TRUE,
       "sign", "sign", "syntax1", "", "", TRUE,
       "cos", "cos", "syntax1", "", "", TRUE,
       "sin", "sin", "syntax1", "", "", TRUE,
       "tan", "tan", "syntax1", "", "", TRUE,
-      # r_* versions give NaN outside the domain, as R does (see inst/r_functions.jl)
+      # r_* versions give NaN outside the domain, as R does (see src/r_functions.jl
+      # in SystemDynamicsBuildR.jl)
       "acos", "r_acos", "syntax1", "", "", TRUE,
       "asin", "r_asin", "syntax1", "", "", TRUE,
       "atan", "atan", "syntax1", "", "", TRUE,
@@ -587,19 +596,40 @@ get_syntax_julia <- function() {
 }
 
 
-#' Internal function to fetch Project.toml from GitHub
+#' Internal function to read a file of SystemDynamicsBuildR.jl
 #'
+#' From the local copy `jl_pkg_path` if set, else from GitHub.
+#'
+#' @param file Path of the file in the package, e.g. "Project.toml".
 #' @param use_github_release Whether to fetch from GitHub release (TRUE) or main branch (FALSE)
+#' @returns character vector of lines
+#' @noRd
+read_jl_pkg_file <- function(file, use_github_release = TRUE) {
+  if (nzchar(jl_pkg_path)) {
+    return(readLines(file.path(jl_pkg_path, file)))
+  }
+  ref <- ifelse(use_github_release, paste0("v", P[["jl_pkg_version_github_release"]]), "main")
+  readLines(sprintf(
+    "https://raw.githubusercontent.com/kcevers/%s.jl/%s/%s",
+    P[["jl_pkg_name"]], ref, file
+  ))
+}
+
+
+#' Internal function to fetch Project.toml of SystemDynamicsBuildR.jl
+#'
+#' @inheritParams read_jl_pkg_file
 #' @returns character vector of lines from Project.toml
 #' @noRd
 fetch_jl_Project_toml <- function(use_github_release = TRUE) {
-  ref <- ifelse(use_github_release, paste0("v", P[["jl_pkg_version_github_release"]]), "main")
-  url <- sprintf(
-    "https://raw.githubusercontent.com/kcevers/%s.jl/%s/Project.toml",
-    P[["jl_pkg_name"]], ref
-  )
-
-  lines <- readLines(url)
+  lines <- read_jl_pkg_file("Project.toml", use_github_release)
+  version <- sub('^version\\s*=\\s*"([^"]+)".*', "\\1", grep("^version\\s*=", lines, value = TRUE))
+  if (!identical(version, P[["jl_pkg_version_github_release"]])) {
+    stop("SystemDynamicsBuildR.jl is version ", version, ", but P requires ",
+      P[["jl_pkg_version_github_release"]],
+      call. = FALSE
+    )
+  }
   lines
 }
 
@@ -626,47 +656,47 @@ get_julia_version_from_Project_toml <- function(lines) {
 #' @noRd
 #'
 create_julia_setup <- function(use_github_release = TRUE) {
-  pkg_name <- "sdbuildR"
   jl_pkg_name <- P[["jl_pkg_name"]]
+  rev <- ifelse(use_github_release, paste0(", rev = \"v", P[["jl_pkg_version_github_release"]], "\""), "")
 
-  script_setup <- sprintf(
-    '# setup.jl - One-time setup script for %s Julia environment
+  script_setup <- paste0(
+    "# setup.jl - Sets up the Julia environment of sdbuildR (see install_julia_env())
 
-println("Setting up Julia environment for %s...\\n\\n")
+println(\"Setting up Julia environment for sdbuildR...\\n\\n\")
 
 using Pkg
 
 # Use the environment path provided by R (install_julia_env), falling back to
 # the directory of this script if setup.jl is run directly.
 env_path = isdefined(Main, :sdbuildR_env_path) ? sdbuildR_env_path : @__DIR__
-
-# println("Activating environment at: ", env_path, "\\n")
 Pkg.activate(env_path)
 
-# Install %s from GitHub
-println("\\nInstalling %s.jl from GitHub...")
-Pkg.add(url="https://github.com/kcevers/%s.jl"%s)
+# ", jl_pkg_name, ".jl from GitHub or, to develop it, from the local copy that
+# the environment variable SDBUILDR_JULIA_PKG_PATH points to
+pkg_path = get(ENV, \"SDBUILDR_JULIA_PKG_PATH\", \"\")
+if isempty(pkg_path)
+    println(\"\\nInstalling ", jl_pkg_name, ".jl from GitHub...\")
+    Pkg.add(url = \"https://github.com/kcevers/", jl_pkg_name, ".jl\"", rev, ")
+else
+    println(\"\\nUsing ", jl_pkg_name, ".jl from \", pkg_path, \"...\")
+    Pkg.develop(path = pkg_path)
+end
 
-# Install all other dependencies from Project.toml
-println("\\nInstalling dependencies from Project.toml...")
+# Install the other dependencies
+println(\"\\nInstalling dependencies...\")
 Pkg.instantiate()
 
-## Resolve dependencies without installing
-# Pkg.resolve()
-
 # Precompile packages for faster loading
-println("\\nPrecompiling packages...")
+println(\"\\nPrecompiling packages...\")
 Pkg.precompile()
 
-println("\\nSetup complete!")
-', pkg_name, pkg_name,
-    jl_pkg_name, jl_pkg_name, jl_pkg_name,
-    ifelse(use_github_release, paste0(", rev = \"v", P[["jl_pkg_version_github_release"]], "\""), "")
+println(\"\\nSetup complete!\")
+"
   )
 
   # Write scripts
   filepath <- system.file("setup.jl", package = "sdbuildR")
-  write_script(script_setup, filepath)
+  writeLines(script_setup, filepath)
 
   invisible()
 }
@@ -674,140 +704,55 @@ println("\\nSetup complete!")
 
 #' Internal function to create inst/Project.toml and inst/init.jl files for Julia
 #'
+#' The environment holds SystemDynamicsBuildR.jl, which brings all packages the
+#' models use, and Tables: JuliaConnectoR loads Tables when it starts if the
+#' environment has it as a direct dependency (otherwise it falls back to a stub).
+#'
 #' @returns NULL
 #' @noRd
 #'
 create_julia_project_toml_init <- function(use_github_release = TRUE) {
   lines <- fetch_jl_Project_toml(use_github_release = use_github_release)
-
-  # Get uuid
-  uuid_line <- lines[grepl("^uuid\\s*=\\s*\"([^\"]+)\"", lines)]
-  if (length(uuid_line) == 1) {
-    uuid <- sub("^uuid\\s*=\\s*\"([^\"]+)\".*", "\\1", uuid_line)
-  } else {
-    warning("Could not find uuid in Project.toml")
-    uuid <- NA
+  field <- function(name) {
+    sub(sprintf('^%s\\s*=\\s*"([^"]+)".*', name), "\\1", grep(sprintf("^%s\\s*=", name), lines, value = TRUE))
   }
+  uuid <- field("uuid")
+  julia_compat <- field("julia")
+  stopifnot(length(uuid) == 1, length(julia_compat) == 1)
 
-  # Remove uuid, version, authors lines
-  lines <- lines[!grepl("^(uuid|version|authors)\\s*=", lines)]
-
-  # Extract dependency names from [deps] section
-  deps_start <- which(lines == "[deps]")
-  if (length(deps_start) == 1) {
-    # Find next section header or end of file
-    section_headers <- which(grepl("^\\[", lines))
-    deps_end <- section_headers[section_headers > deps_start][1]
-    if (is.na(deps_end)) deps_end <- length(lines) + 1
-    deps_lines <- lines[(deps_start + 1):(deps_end - 1)]
-    deps_names <- gsub("\\s*=.*", "", deps_lines[grepl("=", deps_lines)])
-
-    # Remove Test.jl dependency if present
-    lines <- lines[!grepl("^Test\\s*=", lines)]
-    deps_names <- deps_names[deps_names != "Test"]
-  } else {
-    deps_names <- character(0)
-  }
-
-  # Insert dependency on SystemDynamicsBuildR.jl
-  deps_start <- which(lines == "[deps]")
-  lines <- append(lines, paste0(P[["jl_pkg_name"]], " = \"", uuid, "\""), after = deps_start)
-  deps_names <- c(deps_names, P[["jl_pkg_name"]])
-
-  # Replace package name with sdbuildR
-  pkg_name <- "sdbuildR"
-  lines <- gsub(
-    sprintf('^name\\s*=\\s*"%s"', P[["jl_pkg_name"]]),
-    sprintf('name = "%s"', pkg_name),
-    lines
+  script_project_toml <- paste0(
+    "name = \"sdbuildR\"\n\n",
+    "[deps]\n",
+    P[["jl_pkg_name"]], " = \"", uuid, "\"\n",
+    "Tables = \"bd369af6-aec1-5ad0-b16a-f7cc5008161c\"\n\n",
+    "[compat]\n",
+    "Tables = \"1\"\n",
+    "julia = \"", julia_compat, "\""
   )
+  writeLines(script_project_toml, system.file("Project.toml", package = "sdbuildR"))
 
-  # Remove [extras] and [targets] sections if they exist
-  extras_start <- which(lines == "[extras]")
-  if (length(extras_start) == 1) {
-    section_headers <- which(grepl("^\\[", lines))
-    extras_end <- section_headers[section_headers > extras_start][1]
-    if (is.na(extras_end)) extras_end <- length(lines) + 1
-    lines <- lines[-(extras_start:(extras_end - 1))]
-  }
-
-  targets_start <- which(lines == "[targets]")
-  if (length(targets_start) == 1) {
-    section_headers <- which(grepl("^\\[", lines))
-    targets_end <- section_headers[section_headers > targets_start][1]
-    if (is.na(targets_end)) targets_end <- length(lines) + 1
-    lines <- lines[-(targets_start:(targets_end - 1))]
-  }
-
-  script_project_toml <- paste(lines, collapse = "\n")
-
-  # Write script
-  filepath <- system.file("Project.toml", package = "sdbuildR")
-  write_script(script_project_toml, filepath)
-
-  # init.jl
-  # Dependencies the environment needs but that Main does not have to load:
-  #  * PrecompileTools is build-time only - it defines SystemDynamicsBuildR's
-  #    @compile_workload and is never referenced by generated code.
-  #  * Tables only has to be a *direct* dependency of the project, so the
-  #    `import Tables` in JuliaConnectoR's main.jl resolves when Julia is started
-  #    with --project; otherwise it silently falls back to its dummy_tables.jl
-  #    stub. main.jl already binds it in Main, and generated code never uses it.
-  init_skip <- c("PrecompileTools", "Tables")
-  using_lines <- paste0("using ", setdiff(deps_names, init_skip), collapse = "\n")
-
+  # The models run in their own module (see src/run.jl in SystemDynamicsBuildR.jl);
+  # Main gets the same names, so that translated equations can be evaluated in Main
   script_init <- paste0(
-    "# init.jl - Script to initialize Julia environment for ", pkg_name, "\n\n",
-    "# Load packages\n",
-    # "using ", P[["jl_pkg_name"]], "\n",
-    using_lines, "\n\n",
-    # "# Extend min/max: when applied to a single vector, use minimum, like in R\n",
-    # "Base.min(v::AbstractVector) = minimum(v)\n",
-    # "Base.max(v::AbstractVector) = maximum(v)\n",  "\n\n",
-    "# R versions of functions that Julia defines differently\n",
-    "include(joinpath(@__DIR__, \"r_functions.jl\"))\n\n",
-    "# Add initialization of ", pkg_name, "\n",
+    "# init.jl - Loaded by sdbuildR when it starts Julia (see use_julia())\n\n",
+    "using ", P[["jl_pkg_name"]], "\n",
+    "using ", P[["jl_pkg_name"]], ": Distributions, LinearAlgebra, Random, Statistics, StatsBase\n\n",
+    "# Marks that this file was loaded (see is_julia_init())\n",
     P[["init_sdbuildR"]], " = true\n"
   )
-
-  # filepath <- file.path(env_path, "init.jl")
-  filepath <- system.file("init.jl", package = "sdbuildR")
-  write_script(script_init, filepath)
+  writeLines(script_init, system.file("init.jl", package = "sdbuildR"))
 
   invisible()
 }
 
 
-#' Internal function to fetch exported Julia functions from GitHub
+#' Internal function to fetch exported Julia functions
 #'
-#' @param use_github_release Whether to fetch from GitHub release (TRUE) or main branch (FALSE)
+#' @inheritParams read_jl_pkg_file
 #' @returns character vector of exported function names from the Julia package
 #' @noRd
-#' Names of the functions inst/r_functions.jl defines
-#'
-#' The translated equations call them, so models cannot use their names.
-#'
-#' @noRd
-#' @returns Character vector
-r_functions_jl <- function() {
-  lines <- readLines(file.path("inst", "r_functions.jl"))
-  one_line <- grep("^[A-Za-z_][A-Za-z0-9_!]*\\(.*\\)\\s*=(?!=)", lines, value = TRUE, perl = TRUE)
-  blocks <- grep("^function\\s+", lines, value = TRUE)
-  unique(c(
-    sub("\\(.*$", "", one_line),
-    sub("^function\\s+([A-Za-z_][A-Za-z0-9_!]*).*$", "\\1", blocks)
-  ))
-}
-
-
 fetch_jl_functions <- function(use_github_release = TRUE) {
-  ref <- ifelse(use_github_release, paste0("v", P[["jl_pkg_version_github_release"]]), "main")
-  url <- sprintf(
-    "https://raw.githubusercontent.com/kcevers/%s.jl/%s/src/%s.jl",
-    P[["jl_pkg_name"]], ref, P[["jl_pkg_name"]]
-  )
-
-  lines <- readLines(url)
+  lines <- read_jl_pkg_file(file.path("src", paste0(P[["jl_pkg_name"]], ".jl")), use_github_release)
 
   # Extract exported function names
   export_lines <- lines[grepl("^export\\s+", lines)]
@@ -851,14 +796,17 @@ protected_names <- c(
   "import", "let", "local", P[["func_name"]], "module", "quote", "return", "struct", "true", "try", "catch", "using",
   "Missing", "missing", "Nothing", "nothing",
 
-  # Add R custom functions
+  # Add R custom functions, and those generated R code calls (not all exported)
   get_exported_functions("sdbuildR"),
+  runtime_helpers,
 
   # Add Julia custom function names
   fetch_jl_functions(use_github_release = use_github_release),
 
-  # Add the functions inst/r_functions.jl defines
-  r_functions_jl(),
+  # The modules models can use, and the arguments of their functions (see
+  # compile_julia.R)
+  "Distributions", "LinearAlgebra", "Random", "Statistics", "StatsBase",
+  "sdbuildR_values", "sdbuildR_recorder",
 
   # These are variables in the ode and cannot be model element names
   unname(unlist(P[names(P) %in% c(

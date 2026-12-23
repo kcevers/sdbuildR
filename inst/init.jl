@@ -1,23 +1,8 @@
-# init.jl - Script to initialize Julia environment for sdbuildR
+# init.jl - Loaded by sdbuildR when it starts Julia (see use_julia())
 
-# Load packages
-using CSV
-using DataFrames
-using DiffEqCallbacks
-using Distributions
-using OrdinaryDiffEqLowOrderRK
-using OrdinaryDiffEqRosenbrock
-using OrdinaryDiffEqTsit5
-using OrdinaryDiffEqVerner
-using Random
-using SciMLBase
-using Statistics
-using StatsBase
 using SystemDynamicsBuildR
+using SystemDynamicsBuildR: Distributions, LinearAlgebra, Random, Statistics, StatsBase
 
-# R versions of functions that Julia defines differently
-include(joinpath(@__DIR__, "r_functions.jl"))
-
-# Add initialization of sdbuildR
+# Marks that this file was loaded (see is_julia_init())
 init_sdbuildR = true
 

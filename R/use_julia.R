@@ -21,12 +21,10 @@
 #' Julia versions, so they don't pile up. When you switch to a new Julia version,
 #' [use_julia()] offers to set up the environment for it.
 #'
-#' To keep the environments for other Julia versions, set the environment variable
-#' `SDBUILDR_KEEP_JULIA_ENVS=true`, for example in your `.Renviron` file. This is
-#' useful if you switch between Julia versions, e.g. with
-#' `Sys.setenv(JULIAUP_CHANNEL = "1.13")` before [use_julia()] when Julia was
-#' installed with juliaup: each version then keeps its own environment, so
-#' switching back does not need a rebuild.
+#' To keep them all, e.g. when switching between Julia or sdbuildR versions during
+#' development, set the environment variable `SDBUILDR_KEEP_JULIA_ENVS=true`. To
+#' develop SystemDynamicsBuildR.jl, set `SDBUILDR_JULIA_PKG_PATH` to a local copy of
+#' it before running `install_julia_env()`.
 #'
 #' @param remove If `TRUE`, remove all Julia environments of sdbuildR by deleting their folder (containing Project.toml and Manifest.toml). All other Julia packages and environments remain untouched. The packages themselves stay in your Julia depot, so reinstalling is quick; run `Pkg.gc()` in Julia if you want to reclaim that disk space.
 #' @param force If `TRUE`, rebuild the environment from scratch even when it is already up to date. By default an environment that is already installed, built from the same dependencies, and resolved by a compatible version of Julia is left alone, since rebuilding re-resolves every package and forces Julia to precompile them all again. Defaults to `FALSE`.
@@ -376,9 +374,10 @@ use_julia <- function(
 #'
 #' @param string Julia code to evaluate as a string
 #' @param suppressMessages If `TRUE`, suppress messages from julia_eval(). Defaults to `TRUE`.
+#' @param opts The options to start Julia with, if it is not running.
 #'
 #' @noRd
-julia_eval <- function(string, suppressMessages = TRUE) {
+julia_eval <- function(string, suppressMessages = TRUE, opts = jl_startup_opts()) {
   # juliaEval() starts Julia if it is not already running, and this is the only place
   # in the package that calls it. Setting the start-up options here rather than in
   # use_julia() means Julia is started with the sdbuildR environment active no matter
@@ -386,7 +385,7 @@ julia_eval <- function(string, suppressMessages = TRUE) {
   # both reach Julia before use_julia() does. When a session is already running the
   # variable is simply ignored, and it is scoped so the user's environment is
   # unchanged once this returns.
-  withr::local_envvar(JULIACONNECTOR_JULIAOPTS = jl_startup_opts())
+  withr::local_envvar(JULIACONNECTOR_JULIAOPTS = opts)
 
   if (suppressMessages) {
     suppressMessages(JuliaConnectoR::juliaEval(string))
@@ -396,34 +395,14 @@ julia_eval <- function(string, suppressMessages = TRUE) {
 }
 
 
-#' Build a Julia command to include a script, optionally seeded
-#'
-#' Wraps the `include()` call in `with_rng(seed) do ... end` when a seed is
-#' specified, so random elements are reproducible. Used for both single and
-#' ensemble simulations.
-#'
-#' @param filepath Path to the Julia script to include
-#' @param seed_nr Seed number, or `NULL` for no seeding
-#'
-#' @returns Character string with the Julia command
-#' @noRd
-jl_include_command <- function(filepath, seed_nr = NULL) {
-  include_str <- paste0('include("', jl_path(filepath), '")')
-  if (is.null(seed_nr)) {
-    include_str
-  } else {
-    paste0("with_rng(", as.numeric(seed_nr), ") do\n\t", include_str, "\nend")
-  }
-}
-
-
 #' Check Julia environment was initialized
 #'
 #' This should only be run if a Julia session was already initialized with JuliaConnectoR.
 #'
+#' @inheritParams julia_eval
 #' @returns Logical value
 #' @noRd
-is_julia_init <- function() {
+is_julia_init <- function(opts = jl_startup_opts()) {
   tryCatch(
     {
       vals <- julia_eval(sprintf("
@@ -431,7 +410,7 @@ is_julia_init <- function() {
         string(isdefined(Main, :%s)),
         string(isdefined(Main, :%s))
       ]
-    ", P[["jl_pkg_name"]], P[["init_sdbuildR"]]))
+    ", P[["jl_pkg_name"]], P[["init_sdbuildR"]]), opts = opts)
       isTRUE(vals[1] == "true") && isTRUE(vals[2] == "true")
     },
     error = function(e) {
@@ -629,6 +608,7 @@ julia_executable <- function() {
 stop_julia_session <- function() {
   JuliaConnectoR::stopJulia()
   .sdbuildR_env[["jl"]][["initialized"]] <- FALSE
+  .sdbuildR_env[["jl"]][["opts"]] <- NULL
   .sdbuildR_env[["jl"]][["env_checked"]] <- FALSE
   .sdbuildR_env[["jl"]][["version"]] <- NULL
   invisible()
@@ -652,8 +632,8 @@ keep_julia_envs <- function() {
 #' some known Manifest.toml refers to). Set `SDBUILDR_KEEP_JULIA_ENVS=true` to keep them.
 #'
 #' Files directly inside julia_env_root() are left over from the layout before
-#' environments were kept per Julia version, which nothing reads any more; they are
-#' always removed.
+#' environments were kept per Julia version, which only older versions of sdbuildR
+#' read; they are removed too, unless `SDBUILDR_KEEP_JULIA_ENVS=true`.
 #'
 #' @param keep Path of the environment to keep, i.e. the one for the running Julia.
 #' @param quiet If `TRUE`, don't say what was removed.
@@ -672,16 +652,16 @@ remove_unused_julia_envs <- function(keep, quiet = FALSE) {
   is_dir <- dir.exists(paths)
 
   version_dirs <- entries[is_dir & grepl("^v[0-9]+\\.[0-9]+$", entries)]
-  old_versions <- if (keep_julia_envs()) character() else setdiff(version_dirs, basename(keep))
-  legacy_files <- entries[!is_dir]
+  keep_all <- keep_julia_envs()
+  old_versions <- if (keep_all) character() else setdiff(version_dirs, basename(keep))
+  legacy_files <- if (keep_all) character() else entries[!is_dir]
 
   unlink(file.path(root, c(old_versions, legacy_files)), recursive = TRUE, force = TRUE)
 
   removed <- sub("^v", "", old_versions)
   if (!quiet && length(removed) > 0) {
     cli::cli_inform(c(
-      "i" = "Removed the {.pkg sdbuildR} Julia environment{?s} for Julia {removed}, which {?is/are} no longer used.",
-      " " = "Set {.envvar SDBUILDR_KEEP_JULIA_ENVS} to {.val true} to keep environments for other Julia versions."
+      "i" = "Removed the {.pkg sdbuildR} Julia environment{?s} for Julia {removed}, which {?is/are} no longer used."
     ))
   }
   if (!quiet && length(legacy_files) > 0) {
@@ -749,12 +729,15 @@ ask_yes_no <- function(msg) {
 #' julia_env_root(). Moving it into the folder for the Julia version that built it
 #' (read from its Manifest.toml) spares users a rebuild after updating sdbuildR. The
 #' usual checks still apply afterwards, so an environment that is out of date for this
-#' version of sdbuildR is still caught.
+#' version of sdbuildR is still caught. With `SDBUILDR_KEEP_JULIA_ENVS=true` it is
+#' copied instead, so that an older version of sdbuildR installed alongside, which
+#' still uses the old layout, keeps its environment.
 #'
-#' Cheap when there is nothing to move (one file check), so it is called wherever the
-#' environment is first looked for: jl_startup_opts() and is_julia_env_setup().
+#' Cheap when there is nothing to move (one file check, or reading the old
+#' Manifest.toml when it was copied), so it is called wherever the environment is
+#' first looked for: jl_startup_opts() and is_julia_env_setup().
 #'
-#' @returns `TRUE` if an environment was moved, invisibly.
+#' @returns `TRUE` if an environment was moved or copied, invisibly.
 #' @noRd
 migrate_legacy_julia_env <- function() {
   root <- julia_env_root()
@@ -772,7 +755,9 @@ migrate_legacy_julia_env <- function() {
 
   files <- intersect(list.files(root), c("Project.toml", "Manifest.toml", "env_meta.dcf"))
   dir.create(target, showWarnings = FALSE)
-  moved <- all(file.rename(file.path(root, files), file.path(target, files)))
+  from <- file.path(root, files)
+  to <- file.path(target, files)
+  moved <- if (keep_julia_envs()) all(file.copy(from, to)) else all(file.rename(from, to))
   invisible(moved)
 }
 

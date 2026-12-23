@@ -156,7 +156,8 @@ lang_adapter_julia <- function() {
         ypts_str <- sub("\\)$", "]", sub("^c\\(", "[", ypts_val))
       }
 
-      # NaN outside the points, where R gives NA (see inst/r_functions.jl)
+      # NaN outside the points, where R gives NA (see r_na_lookup() in
+      # SystemDynamicsBuildR.jl)
       if (identical(row[["extrapolation"]], "NA")) {
         return(sprintf(
           "%s = r_na_lookup(%s,\n\t%s, method = \"%s\")",
@@ -182,16 +183,22 @@ lang_adapter_julia <- function() {
       paste0(name, " = ", eqn_converted)
     },
 
-    # Flow with optional nonneg and comment
+    # Flow: name = [max.(0.0, ]eqn[)] # Flow from X to Y. The translation
+    # drops the comments of an equation, so none can hide the closing bracket.
     format_flow = function(name, eqn_converted, row, keep_nonnegative_flow) {
+      nonneg <- isTRUE(row[["non_negative"]] && keep_nonnegative_flow)
       sprintf(
-        "\n\t# Flow%s%s\n\t%s = %s%s%s",
-        ifelse(is_defined(row[["from"]]), paste0(" from ", row[["from"]]), ""),
-        ifelse(is_defined(row[["to"]]), paste0(" to ", row[["to"]]), ""),
+        "%s = %s%s%s # Flow%s%s",
         name,
-        ifelse(row[["non_negative"]] && keep_nonnegative_flow, "max.(0.0, ", ""),
+        if (nonneg) "max.(0.0, " else "",
         eqn_converted,
-        ifelse(row[["non_negative"]] && keep_nonnegative_flow, ")", "")
+        if (nonneg) ")" else "",
+        ifelse(is_defined(row[["from"]]) && nzchar(row[["from"]]),
+          paste0(" from ", row[["from"]]), ""
+        ),
+        ifelse(is_defined(row[["to"]]) && nzchar(row[["to"]]),
+          paste0(" to ", row[["to"]]), ""
+        )
       )
     },
 

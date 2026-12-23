@@ -94,7 +94,7 @@ prep_equations_variables <- function(object, modified_names = NULL) {
 
   # Pre-convert equations for types that need it (Julia converts R->Julia syntax)
   eqn_converted <- character(nrow(object[["variables"]]))
-  var_names <- get_model_var(object)
+  var_names <- translation_var_names(object)
 
   # Translation cache: convert_eqn (R->Julia) is the dominant cost. Memoize it
   # per variable keyed on (eqn, type). The whole cache is reset when the set of
@@ -322,6 +322,8 @@ prep_stock_change <- function(object, modified_names = NULL) {
     }
     if (is_defined(outflow_def)) {
       outflow <- paste0(paste0(" - ", outflow_def), collapse = "")
+      # -out rather than " - out" for a stock without inflows
+      if (!nzchar(inflow)) outflow <- sub("^ - ", "-", outflow)
     }
     object[["variables"]][i, "sum_eqn"] <- paste0(inflow, outflow)
   }
@@ -336,7 +338,7 @@ prep_stock_change <- function(object, modified_names = NULL) {
 
 #' Extract and order static equations into a single string
 #'
-#' Used by both R and Julia branches of compile_static().
+#' Used by compile_static() (R) and compile_julia_setup() (Julia).
 #' Extracts gf, constant, and stock equations, then orders them
 #' according to the dependency ordering.
 #'
@@ -344,31 +346,34 @@ prep_stock_change <- function(object, modified_names = NULL) {
 #' @param ordering Ordering from order_equations()
 #' @param separator String to join equations with
 #'
-#' @returns List with `str` (ordered equation string), `gf_eqn`, `constant_eqn`, `stock_eqn`
+#' @returns List with `str` (ordered equation string), `eqns` (the equations in
+#'   that order, named by variable), `gf_eqn`, `constant_eqn`, `stock_eqn`
 #' @noRd
 gather_static_equations <- function(object, ordering, separator = "\n") {
   gf_eqn <- get_equations_by_type(object, "lookup", "eqn_str")
   constant_eqn <- get_equations_by_type(object, "constant", "eqn_str")
   stock_eqn <- get_equations_by_type(object, "stock", "eqn_str")
 
+  # Without an order for all equations, e.g. in an empty model, none
+  if (is.null(ordering[["static_and_dynamic"]][["order"]])) {
+    ordering[["static_and_dynamic"]][["issue"]] <- TRUE
+  }
+
   if (!ordering[["static_and_dynamic"]][["issue"]]) {
-    static_str <- c(gf_eqn, constant_eqn, stock_eqn)[ordering[["static"]][["order"]]] |>
-      unlist() |>
-      paste0(collapse = separator)
+    eqns <- c(gf_eqn, constant_eqn, stock_eqn)[ordering[["static"]][["order"]]]
   } else {
     aux_eqn <- get_equations_by_type(object, "aux", "eqn_str")
     flow_eqn <- get_equations_by_type(object, "flow", "eqn_str")
 
-    static_str <- c(
+    eqns <- c(
       gf_eqn, constant_eqn, stock_eqn,
       aux_eqn, flow_eqn
-    )[ordering[["static_and_dynamic"]][["order"]]] |>
-      unlist() |>
-      paste0(collapse = separator)
+    )[ordering[["static_and_dynamic"]][["order"]]]
   }
 
   list(
-    str = static_str,
+    str = paste0(unlist(eqns), collapse = separator),
+    eqns = eqns,
     constant_eqn = constant_eqn,
     gf_eqn = gf_eqn,
     stock_eqn = stock_eqn
@@ -378,7 +383,7 @@ gather_static_equations <- function(object, ordering, separator = "\n") {
 
 #' Extract and order dynamic equations into a string
 #'
-#' Used by both R and Julia branches of compile_ode().
+#' Used by compile_ode() (R) and compile_julia_model() (Julia).
 #'
 #' @param object Stock-and-flow model
 #' @param ordering Ordering from order_equations()
@@ -410,10 +415,10 @@ join_script_sections <- function(sections) {
 }
 
 
-#' Compile final non-ensemble script from prepared sections
+#' Compile the R simulation script from prepared sections
 #'
-#' The base assembly cache owns language-neutral section order. Runtime-specific
-#' callers provide the ODE, solve, and post-processing sections.
+#' The base assembly cache holds the sections that do not depend on the run;
+#' compile() provides the ODE, solve, and post-processing sections.
 #'
 #' @inheritParams update.stockflow
 #' @param ode Compiled ODE section.
@@ -423,14 +428,13 @@ join_script_sections <- function(sections) {
 #' @returns A complete script string.
 #' @noRd
 compile_script_sections <- function(object, ode, run_ode, post) {
-  language <- object[["sim_settings"]][["language"]]
   assemble <- object[["assemble"]]
 
   join_script_sections(c(
-    if (language == "R") "# Load packages\nlibrary(sdbuildR)" else NULL,
+    "# Load packages\nlibrary(sdbuildR)",
     assemble[["times"]],
     assemble[["funcs"]],
-    if (language == "R") assemble[["nonneg_stocks"]][["func_def"]] else NULL,
+    assemble[["nonneg_stocks"]][["func_def"]],
     ode,
     assemble[["static"]][["script"]],
     run_ode,
@@ -460,36 +464,6 @@ save_schedule <- function(ss) {
 }
 
 
-#' Build Julia saveat expression from simulation settings
-#'
-#' @inheritParams save_schedule
-#'
-#' @returns Julia expression used to define saveat.
-#' @noRd
-julia_saveat_expr <- function(ss) {
-  schedule <- save_schedule(ss)
-
-  switch(schedule[["type"]],
-    "all" = P[["tstops_name"]],
-    "by" = sprintf(
-      "%s[1]:%s:%s[2]",
-      P[["times_name"]], schedule[["value"]], P[["times_name"]]
-    ),
-    "times" = paste0("[", paste(schedule[["value"]], collapse = ", "), "]"),
-    "length" = {
-      if (as.integer(schedule[["value"]]) == 1L) {
-        sprintf("[%s[2]]", P[["times_name"]])
-      } else {
-        sprintf(
-          "range(%s[1], %s[2], length=%s)",
-          P[["times_name"]], P[["times_name"]], schedule[["value"]]
-        )
-      }
-    }
-  )
-}
-
-
 #' Build R saveat post-processing script from simulation settings
 #'
 #' @inheritParams save_schedule
@@ -510,50 +484,6 @@ r_saveat_script <- function(ss) {
     } else {
       fmt_script("saveat_length", "R", ss, save_length_val = schedule[["value"]])
     }
-  )
-}
-
-
-#' Build Julia output-selection arguments for clean_df()
-#'
-#' @inheritParams update.stockflow
-#' @param vars Character vector of requested output variables, or NULL.
-#'
-#' @returns List of Julia code snippets for selected stocks, intermediaries, and
-#'   final output variable filtering.
-#' @noRd
-julia_output_selection_args <- function(object, vars = NULL) {
-  if (is.null(vars)) {
-    return(list(
-      save_idx_arg = "nothing",
-      intermediary_names_arg = paste0(P[["model_setup_name"]], ".", P[["intermediary_names"]]),
-      selected_var_names_arg = "nothing"
-    ))
-  }
-
-  vars <- validate_sim_vars(object, vars)
-  stock_names <- get_variables_by_type(object, "stock")[["name"]]
-  intermediaries <- object[["assemble"]][["intermediaries"]]
-
-  selected_stock_names <- vars[vars %in% stock_names]
-  save_idx <- which(stock_names %in% selected_stock_names)
-  save_idx_arg <- if (length(save_idx) > 0) {
-    paste0("[", paste0(save_idx, collapse = ", "), "]")
-  } else {
-    "Int[]"
-  }
-
-  selected_inter_names <- vars[vars %in% intermediaries[["names"]]]
-  intermediary_names_arg <- if (length(selected_inter_names) > 0) {
-    paste0("[:", paste0(selected_inter_names, collapse = ", :"), "]")
-  } else {
-    "Symbol[]"
-  }
-
-  list(
-    save_idx_arg = save_idx_arg,
-    intermediary_names_arg = intermediary_names_arg,
-    selected_var_names_arg = paste0("[:", paste0(vars, collapse = ", :"), "]")
   )
 }
 
@@ -618,7 +548,7 @@ build_gf_return_str <- function(object) {
 #' Build stock change equations string
 #'
 #' Builds the "sum_name = sum_eqn" strings for each stock.
-#' Used by both R and Julia branches of compile_ode().
+#' Used by compile_ode() (R) and compile_julia_model() (Julia).
 #'
 #' @param object Stock-and-flow model
 #' @param assign_op Assignment operator ("=" or "<-")
@@ -652,11 +582,11 @@ gather_stock_changes <- function(object, assign_op, language) {
 }
 
 
-#' Assemble the parts of the script that do not depend on the run
+#' Assemble the parts of the code that do not depend on the run
 #'
-#' Fills `object$assemble` (equation order, times, functions, static
-#' equations, the Julia ODE and the diagnostics) and the generated columns of
-#' `object$variables`. `update()` and `sim_settings()` do not call this: the
+#' Fills `object$assemble` (equation order, functions, the parts of the R
+#' script or the Julia model code that do not depend on the run, and the
+#' diagnostics) and the generated columns of `object$variables`. `update()` and `sim_settings()` do not call this: the
 #' code is generated when the model is run or exported, by `simulate()`,
 #' `ensemble()`, `verify()`, `compile()` and `export_model()`.
 #'
@@ -709,14 +639,14 @@ pre_assemble_components <- function(object) {
   # Reaching here means a full base-cache rebuild is required.
   object[["assemble"]][["language"]] <- language
   object[["assemble"]]["input_hash"] <- list(NULL) # cleared until assembly completes
+  # Nothing of the other language is left over
+  per_language <- c("times", "static", "nonneg_stocks", "ode", "intermediaries")
+  object[["assemble"]][per_language] <- empty_assemble()[per_language]
 
   # --- Ordering --------------------------------------------------------------
   # Without warnings: circular equations are errors in the diagnostics, which
   # simulate(), ensemble(), verify() and export_model() check right after.
   object[["assemble"]][["ordering"]] <- order_equations(object, print_msg = FALSE)
-
-  # --- Compile times ---------------------------------------------------------
-  object[["assemble"]][["times"]] <- compile_times(object, language = language)
 
   # --- Compile funcs ---------------------------------------------------------
   object[["assemble"]][["funcs"]] <- compile_funcs(object, language = language)
@@ -725,27 +655,15 @@ pre_assemble_components <- function(object) {
   object <- prep_equations_variables(object)
   object <- prep_stock_change(object)
 
-  # --- Julia: intermediaries -------------------------------------------------
-  if (language == "Julia") {
-    object[["assemble"]][["intermediaries"]] <- prep_intermediary_variables(object, language = language)
-  }
-
-  # --- Compile static equations ----------------------------------------------
-  object[["assemble"]][["static"]] <- compile_static(object, language = language)
-
-
-  # --- R: compile nonneg stocks ----------------------------------------------
   if (language == "R") {
-    object[["assemble"]][["nonneg_stocks"]] <- compile_nonneg_stocks(object, language = language)
-  }
-
-  # --- Julia: compile ODE (Julia ODE does not depend on only_stocks) ---------
-  if (language == "Julia") {
-    object[["assemble"]][["ode"]] <- compile_ode(object,
-      only_stocks = FALSE,
-      language = language,
-      is_ensemble = FALSE
-    )
+    object[["assemble"]][["times"]] <- compile_times(object)
+    object[["assemble"]][["static"]] <- compile_static(object)
+    object[["assemble"]][["nonneg_stocks"]] <- compile_nonneg_stocks(object)
+  } else {
+    # The model function, which does not depend on the run (see compile_julia.R);
+    # the setup is made per run, as it depends on the values an ensemble varies
+    object[["assemble"]][["intermediaries"]] <- julia_recorded_variables(object)
+    object[["assemble"]][["ode"]] <- compile_julia_model(object)
   }
 
   # --- Populate validation caches --------------------------------------------

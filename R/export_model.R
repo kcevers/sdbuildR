@@ -181,14 +181,9 @@ export_desolve_ <- function(object, call = rlang::caller_env()) {
   check_summary_diagnostics(object, call = call)
 
   # Always compile ODE fresh to respect only_stocks
-  object[["assemble"]][["ode"]] <- compile_ode(
-    object,
-    only_stocks = only_stocks,
-    language    = "R",
-    is_ensemble = FALSE
-  )
+  object[["assemble"]][["ode"]] <- compile_ode(object, only_stocks = only_stocks)
 
-  run_ode <- compile_run_ode(object, only_stocks = only_stocks, language = "R")
+  run_ode <- compile_run_ode(object, only_stocks = only_stocks)
 
   seed <- object[["sim_settings"]][["seed"]]
   seed_str <- if (is_defined(seed)) paste0("set.seed(", seed, ")") else ""
@@ -210,6 +205,16 @@ export_desolve_ <- function(object, call = rlang::caller_env()) {
 }
 
 
+# The sdbuildR functions generated R code can call: the equation helpers, and
+# those the script itself uses. Model variables can't take these names (see
+# protected_names in data-raw/internal.R).
+runtime_helpers <- c(
+  "round_IM", "logit", "expit", "rbool", "rdist", "indexof", "length_IM",
+  "contains_IM", "ramp", "pulse", "step", "seasonal", "nonnegative", "rem",
+  "mod", "%REM%", "logistic", "sigmoid", "hill", "ricker", "saveat_func",
+  "ode_fixed_step"
+)
+
 #' Definitions of the sdbuildR equation helpers a script uses
 #'
 #' Generated code calls helpers such as `step()`, `pulse()` or `hill()`, which
@@ -220,13 +225,7 @@ export_desolve_ <- function(object, call = rlang::caller_env()) {
 #' @returns Character string with the definitions, or `""` if none are used.
 #' @noRd
 inline_runtime_helpers <- function(script) {
-  helpers <- c(
-    "round_IM", "logit", "expit", "rbool", "rdist", "indexof", "length_IM",
-    "contains_IM", "ramp", "pulse", "step", "seasonal", "nonnegative", "rem",
-    "mod", "%REM%", "logistic", "sigmoid", "hill", "ricker", "saveat_func",
-    "ode_fixed_step"
-  )
-  used <- intersect(helpers, all.names(parse(text = script, keep.source = FALSE)))
+  used <- intersect(runtime_helpers, all.names(parse(text = script, keep.source = FALSE)))
   if ("%REM%" %in% used) used <- union("rem", used)
   if (length(used) == 0L) {
     return("")

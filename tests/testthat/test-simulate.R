@@ -213,6 +213,36 @@ test_that("simulate() with Julia vars overrides only_stocks", {
   expect_equal(unique(sim$df$variable), "new_recoveries")
 })
 
+test_that("simulate() and ensemble() in Julia follow only_stocks, as in R", {
+  skip_if_julia_not_ready()
+
+  sfm <- stockflow("sir") |>
+    sim_settings(language = "Julia", stop = 5, dt = 0.1, save_by = 1)
+  stocks <- c("infected", "recovered", "susceptible")
+  flows <- c("new_infections", "new_recoveries")
+
+  # Only the stocks
+  sim_stocks <- simulate(sfm, quiet = TRUE)
+  expect_setequal(unique(sim_stocks$df$variable), stocks)
+
+  # With the flows. The code is the same: the run decides what to keep
+  sim <- simulate(sfm, only_stocks = FALSE, quiet = TRUE)
+  expect_setequal(unique(sim$df$variable), c(stocks, flows))
+  expect_identical(sim$script, sim_stocks$script)
+
+  # The same values as in R
+  sim_r <- simulate(sim_settings(sfm, language = "R"), only_stocks = FALSE, quiet = TRUE)
+  in_order <- function(df) df[order(df$variable, df$time), ]
+  expect_equal(in_order(sim$df)$variable, in_order(sim_r$df)$variable)
+  expect_equal(in_order(sim$df)$time, in_order(sim_r$df)$time)
+  expect_equal(in_order(sim$df)$value, in_order(sim_r$df)$value, tolerance = 1e-10)
+
+  ens <- ensemble(sfm, n = 2, quiet = TRUE)
+  expect_setequal(unique(ens$summary$variable), stocks)
+  ens <- ensemble(sfm, n = 2, only_stocks = FALSE, quiet = TRUE)
+  expect_setequal(unique(ens$summary$variable), c(stocks, flows))
+})
+
 test_that("simulate() with Julia saves intermediaries with integer start and fractional dt", {
   skip_if_julia_not_ready()
 

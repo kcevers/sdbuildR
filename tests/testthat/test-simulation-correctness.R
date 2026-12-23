@@ -182,17 +182,19 @@ test_that("adaptive Julia solvers adapt their step size", {
   expect_lt(max(abs(x_j)[-1]), 1e-3)
 })
 
-test_that("Julia step arguments mirror deSolve", {
-  # Fixed-step methods step exactly dt.
-  expect_match(julia_step_args("Euler()"), "adaptive = false", fixed = TRUE)
-  expect_match(julia_step_args("RK4()"), "adaptive = false", fixed = TRUE)
-  # Adaptive methods adapt, capped at dt with deSolve's tolerances.
-  for (method in c("Tsit5()", "Rosenbrock23()")) {
-    args <- julia_step_args(method)
-    expect_false(grepl("adaptive", args, fixed = TRUE))
-    expect_match(args, "dtmax = ", fixed = TRUE)
-    expect_match(args, "reltol = 1e-6, abstol = 1e-6", fixed = TRUE)
-  }
+test_that("Julia's fixed-step methods step dt, as deSolve's", {
+  skip_if_julia_not_ready()
+  # SystemDynamicsBuildR.jl tests the step settings of each method
+  sfm <- stockflow() |>
+    sim_settings(stop = 2, dt = 0.1, method = "euler") |>
+    stock(X, eqn = 1) |>
+    flow(out, eqn = X, from = X)
+  x_r <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")[["X"]]
+  sfm_j <- sim_settings(sfm, language = "Julia")
+  expect_equal(sfm_j$sim_settings$method, "Euler()")
+  x_j <- as.data.frame(simulate(sfm_j, quiet = TRUE), direction = "wide")[["X"]]
+  expect_equal(x_r, 0.9^(0:20))
+  expect_equal(x_j, x_r)
 })
 
 test_that("flow noise written as sigma * rnorm(1) / sqrt(dt) does not depend on dt", {

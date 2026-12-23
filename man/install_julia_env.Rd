@@ -42,12 +42,10 @@ Julia you are running is ready, sdbuildR deletes its environments for other
 Julia versions, so they don't pile up. When you switch to a new Julia version,
 \code{\link[=use_julia]{use_julia()}} offers to set up the environment for it.
 
-To keep the environments for other Julia versions, set the environment variable
-\code{SDBUILDR_KEEP_JULIA_ENVS=true}, for example in your \code{.Renviron} file. This is
-useful if you switch between Julia versions, e.g. with
-\code{Sys.setenv(JULIAUP_CHANNEL = "1.13")} before \code{\link[=use_julia]{use_julia()}} when Julia was
-installed with juliaup: each version then keeps its own environment, so
-switching back does not need a rebuild.
+To keep them all, e.g. when switching between Julia or sdbuildR versions during
+development, set the environment variable \code{SDBUILDR_KEEP_JULIA_ENVS=true}. To
+develop SystemDynamicsBuildR.jl, set \code{SDBUILDR_JULIA_PKG_PATH} to a local copy of
+it before running \code{install_julia_env()}.
 }
 
 \examples{

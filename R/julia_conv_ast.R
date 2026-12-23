@@ -126,9 +126,13 @@ emit_julia_index <- function(node, var_names) {
 
 
 #' Emit the statements of a block body (no begin/end wrapper)
+#'
+#' Indented by four spaces, which also indents the bodies of blocks inside it.
+#' A string literal never spans lines (see emit_julia_node()), so indenting
+#' cannot change one.
 #' @noRd
 emit_julia_body <- function(node, var_names) {
-  if (is.call(node) && identical(as.character(node[[1L]]), "{")) {
+  body <- if (is.call(node) && identical(as.character(node[[1L]]), "{")) {
     stmts <- as.list(node)[-1L]
     paste(
       vapply(stmts, emit_julia_node, character(1), var_names = var_names),
@@ -137,6 +141,7 @@ emit_julia_body <- function(node, var_names) {
   } else {
     emit_julia_node(node, var_names)
   }
+  gsub("(^|\n)(?=.)", "\\1    ", body, perl = TRUE)
 }
 
 
@@ -200,10 +205,12 @@ emit_julia_function <- function(fn_node, name, var_names) {
   }
 
   args <- paste(parts, collapse = ", ")
+  # An anonymous function as `(x) -> begin ... end`: Julia 1.12 takes about a
+  # second to parse its first `function (x) ... end`
   header <- if (!is.null(name) && nzchar(name)) {
     paste0("function ", name, "(", args, ")")
   } else {
-    paste0("function (", args, ")")
+    paste0("(", args, ") -> begin")
   }
   paste0(header, "\n", emit_julia_body(body, var_names), "\nend")
 }
@@ -331,7 +338,8 @@ emit_julia_node <- function(node, var_names) {
 
   # --- Binary operators -----------------------------------------------------
   # A negative number to a fractional power is NaN in R but an error in Julia,
-  # so powers go through r_pow() (see inst/r_functions.jl), unless the
+  # so powers go through r_pow() (see src/r_functions.jl in
+  # SystemDynamicsBuildR.jl), unless the
   # exponent is a whole number written out, where both agree.
   if (identical(fname, "^") && length(args) == 2L) {
     exponent <- args[[2L]]

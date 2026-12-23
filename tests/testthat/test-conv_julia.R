@@ -57,20 +57,20 @@ test_that("converting equations to Julia", {
   result <- convert_equations_julia(
     type, name, "for (i in 1:9){\n\tprint(i)\n}", var_names
   )
-  expected <- "for i in 1:9\nprintln(i)\nend"
+  expected <- "for i in 1:9\n    println(i)\nend"
   expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "if(t<2020){\n\tgf<-0.07\n} else if (t<2025){\n\tgf<-0.03\n} else {\n\tgf<-0.02\n}", var_names
   )
-  expected <- "if t .< 2020.0\ngf = 0.07\nelseif t .< 2025.0\ngf = 0.03\nelse\ngf = 0.02\nend"
+  expected <- "if t .< 2020.0\n    gf = 0.07\nelseif t .< 2025.0\n    gf = 0.03\nelse\n    gf = 0.02\nend"
   expect_equal(result, expected)
 
   # while
   result <- convert_equations_julia(
     type, name, "while(a < 0){\n\tif (prey >0){\n\t\ta <- 0\n\t} else {\n\ta = 1\n\t}\n}", var_names
   )
-  expected <- "while a .< 0.0\nif prey .> 0.0\na = 0.0\nelse\na = 1.0\nend\nend"
+  expected <- "while a .< 0.0\n    if prey .> 0.0\n        a = 0.0\n    else\n        a = 1.0\n    end\nend"
   expect_equal(result, expected)
 
   # oneliner if ***
@@ -99,7 +99,7 @@ test_that("Julia conversion rejects or handles previously unchecked edge cases",
   expect_equal(conv("next"), "continue")
   expect_equal(
     conv("repeat { x <- x + 1; if (x > 10) break }"),
-    "while true\nx = x .+ 1.0\nif x .> 10.0\nbreak\nend\nend"
+    "while true\n    x = x .+ 1.0\n    if x .> 10.0\n        break\n    end\nend"
   )
   expect_equal(conv("x[c(1, 2)]"), "x[[1, 2]]")
   expect_equal(conv("base::sum(x)"), "sum(x)")
@@ -253,7 +253,7 @@ test_that("custom function definitons work", {
     "func", "myfunc",
     paste0("myfunc = ", func_eqn), var_names
   )
-  expect_equal(result, "function myfunc(x, y = 1.0, z = 2.0)\nx .+ y\nend")
+  expect_equal(result, "function myfunc(x, y = 1.0, z = 2.0)\n    x .+ y\nend")
 
   # Is the function usable in R?
   sfm <- sfm |>

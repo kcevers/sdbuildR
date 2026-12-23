@@ -1,4 +1,4 @@
-# setup.jl - One-time setup script for sdbuildR Julia environment
+# setup.jl - Sets up the Julia environment of sdbuildR (see install_julia_env())
 
 println("Setting up Julia environment for sdbuildR...\n\n")
 
@@ -7,20 +7,22 @@ using Pkg
 # Use the environment path provided by R (install_julia_env), falling back to
 # the directory of this script if setup.jl is run directly.
 env_path = isdefined(Main, :sdbuildR_env_path) ? sdbuildR_env_path : @__DIR__
-
-# println("Activating environment at: ", env_path, "\n")
 Pkg.activate(env_path)
 
-# Install SystemDynamicsBuildR from GitHub
-println("\nInstalling SystemDynamicsBuildR.jl from GitHub...")
-Pkg.add(url="https://github.com/kcevers/SystemDynamicsBuildR.jl", rev = "v0.4.0")
+# SystemDynamicsBuildR.jl from GitHub or, to develop it, from the local copy that
+# the environment variable SDBUILDR_JULIA_PKG_PATH points to
+pkg_path = get(ENV, "SDBUILDR_JULIA_PKG_PATH", "")
+if isempty(pkg_path)
+    println("\nInstalling SystemDynamicsBuildR.jl from GitHub...")
+    Pkg.add(url = "https://github.com/kcevers/SystemDynamicsBuildR.jl", rev = "v0.5.0")
+else
+    println("\nUsing SystemDynamicsBuildR.jl from ", pkg_path, "...")
+    Pkg.develop(path = pkg_path)
+end
 
-# Install all other dependencies from Project.toml
-println("\nInstalling dependencies from Project.toml...")
+# Install the other dependencies
+println("\nInstalling dependencies...")
 Pkg.instantiate()
-
-## Resolve dependencies without installing
-# Pkg.resolve()
 
 # Precompile packages for faster loading
 println("\nPrecompiling packages...")

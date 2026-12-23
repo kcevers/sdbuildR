@@ -5,7 +5,10 @@
 #' Emit a Julia function call, reusing syntax_df mapping + sort_args/conv_*
 #' @noRd
 emit_julia_call <- function(node, fname, args, var_names) {
-  syntax_row <- find_julia_syntax_row(node, fname)
+  # The model's own functions take precedence, as in R: with a custom function
+  # named beta, beta() is the model's and base::beta() R's
+  own <- is.name(node[[1L]]) && fname %in% attr(var_names, "functions")
+  syntax_row <- if (!own) find_julia_syntax_row(node, fname)
   arg_strings <- emit_julia_call_args(args, var_names)
 
   if (is.null(syntax_row)) {

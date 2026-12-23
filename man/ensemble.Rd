@@ -95,7 +95,7 @@ data.frame with the initial values of the stocks used in the ensemble.}
 containing data.frame with the constant parameters used in the ensemble.}
 \item{script}{Script used for the ensemble simulation. In R, one script
 per condition; if the ensemble failed, the script of the condition that
-failed.}
+failed. In Julia, the code of the model, which all conditions share.}
 \item{duration}{Duration of the simulation in seconds.}
 \item{...}{Other parameters passed to ensemble}
 }
@@ -114,11 +114,17 @@ To return individual simulations, set \code{save_sims = TRUE} in \code{\link[=si
 pass \code{save_sims = TRUE} via \code{...} in \code{\link[=ensemble]{ensemble()}}.
 Note that returning individual simulations can consume a lot of memory for large ensembles.
 
-For simulations in Julia, the ensemble can be run in parallel using multiple threads
-by setting \code{nthreads} in \code{\link[=use_julia]{use_julia()}}. For simulations in R, use
-\code{\link[future:plan]{future::plan()}} to control parallel execution.
+For simulations in Julia, the ensemble runs on one thread by default. To run
+simulations in parallel, start Julia with more threads, e.g.
+\code{use_julia(nthreads = 4)}, and leave some of your computer's cores free for
+other work. For simulations in R, use \code{\link[future:plan]{future::plan()}} to control parallel
+execution.
 
 To create a reproducible ensemble simulation, set a seed using \code{\link[=sim_settings]{sim_settings()}}.
+
+A simulation that fails with an error is left out of the results and the
+summary statistics, with a warning; if all simulations fail, \code{ensemble()}
+stops with an error.
 
 If you do not see any variation within a condition of the ensemble (i.e., the
 confidence bands are virtually non-existent), there are likely no random
