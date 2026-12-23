@@ -7,7 +7,7 @@
 install_julia_env(remove = FALSE, force = FALSE, quiet = FALSE)
 }
 \arguments{
-\item{remove}{If \code{TRUE}, remove the Julia environment for sdbuildR by deleting its environment directory (containing Project.toml and Manifest.toml). All other Julia packages and environments remain untouched. The packages themselves stay in your Julia depot, so reinstalling is quick; run \code{Pkg.gc()} in Julia if you want to reclaim that disk space.}
+\item{remove}{If \code{TRUE}, remove all Julia environments of sdbuildR by deleting their folder (containing Project.toml and Manifest.toml). All other Julia packages and environments remain untouched. The packages themselves stay in your Julia depot, so reinstalling is quick; run \code{Pkg.gc()} in Julia if you want to reclaim that disk space.}
 
 \item{force}{If \code{TRUE}, rebuild the environment from scratch even when it is already up to date. By default an environment that is already installed, built from the same dependencies, and resolved by a compatible version of Julia is left alone, since rebuilding re-resolves every package and forces Julia to precompile them all again. Defaults to \code{FALSE}.}
 
@@ -33,6 +33,23 @@ Instantiate the Julia environment for sdbuildR to run stock-and-flow models usin
 
 Note that this may take 10-25 minutes the first time as Julia downloads and compiles packages.
 }
+\section{One environment per Julia version}{
+
+Julia compiles packages for one specific Julia version, so sdbuildR keeps a
+separate environment for each Julia minor version (e.g. one for 1.12 and one for
+1.13), in a folder under \code{\link[tools:R_user_dir]{tools::R_user_dir()}}. Once the environment for the
+Julia you are running is ready, sdbuildR deletes its environments for other
+Julia versions, so they don't pile up. When you switch to a new Julia version,
+\code{\link[=use_julia]{use_julia()}} offers to set up the environment for it.
+
+To keep the environments for other Julia versions, set the environment variable
+\code{SDBUILDR_KEEP_JULIA_ENVS=true}, for example in your \code{.Renviron} file. This is
+useful if you switch between Julia versions, e.g. with
+\code{Sys.setenv(JULIAUP_CHANNEL = "1.13")} before \code{\link[=use_julia]{use_julia()}} when Julia was
+installed with juliaup: each version then keeps its own environment, so
+switching back does not need a rebuild.
+}
+
 \examples{
 \dontrun{
 install_julia_env()

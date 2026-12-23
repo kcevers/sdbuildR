@@ -707,3 +707,26 @@ test_that("change_name() updates multiple renames in unit tests simultaneously",
   # condition key should be renamed
   expect_equal(names(ut[["conditions"]]), "beta")
 })
+
+
+test_that("stocks drop flows that moved away, lost their stock or changed type", {
+  sfm <- stockflow() |>
+    stock("A", eqn = 1) |>
+    stock("B", eqn = 2) |>
+    flow("f", eqn = 0.1, to = "A") |>
+    flow("g", eqn = 0.2, from = "B")
+  flows_of <- function(m, stock, direction) {
+    m[["variables"]][[direction]][[which(m[["variables"]][["name"]] == stock)]] %||% character(0)
+  }
+
+  moved <- update(sfm, "f", to = "B")
+  expect_equal(flows_of(moved, "A", "inflow"), character(0))
+  expect_equal(flows_of(moved, "B", "inflow"), "f")
+  expect_equal(moved[["variables"]][moved[["variables"]][["name"]] == "A", "sum_eqn"], "0")
+
+  cut <- update(sfm, "g", from = "")
+  expect_equal(flows_of(cut, "B", "outflow"), character(0))
+
+  aux <- change_type(sfm, "f", new_type = "aux")
+  expect_equal(flows_of(aux, "A", "inflow"), character(0))
+})

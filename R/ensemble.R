@@ -94,7 +94,9 @@
 #'    data.frame with the initial values of the stocks used in the ensemble.}
 #'  \item{constants}{List with df (if save_sims = TRUE) and summary,
 #'    containing data.frame with the constant parameters used in the ensemble.}
-#'  \item{script}{Script used for the ensemble simulation.}
+#'  \item{script}{Script used for the ensemble simulation. In R, one script
+#'    per condition; if the ensemble failed, the script of the condition that
+#'    failed.}
 #'  \item{duration}{Duration of the simulation in seconds.}
 #'  \item{...}{Other parameters passed to ensemble}
 #'  }
@@ -211,6 +213,8 @@ ensemble <- function(object,
   only_stocks <- object[["sim_settings"]][["only_stocks"]]
   vars <- object[["sim_settings"]][["vars"]]
 
+  # Generate the code, which also runs the diagnostics
+  object <- pre_assemble_components(object)
   check_summary_diagnostics(object)
 
   # Persistent meta-setting: read save_sims from sim_settings AFTER applying varargs

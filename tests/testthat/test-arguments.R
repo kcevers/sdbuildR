@@ -57,8 +57,15 @@ test_that("bare symbols that shadow an R object give a warning", {
   expect_warning(sfm <- stock(stockflow(), nm), "!!nm")
   expect_equal(sfm$variables$name, "nm")
 
+  # The warning reports the variable that was created, so it is only given
+  # once the variable exists
+  expect_warning(flow(stockflow(), nm), "A new flow called `nm` was created")
+  expect_warning(stock(stockflow(), nm), "name the stock `energy`")
+  expect_no_warning(expect_error(update(stockflow(), nm), "does not exist"))
+
   i <- 2
   expect_warning(sfm <- constant(stockflow(), k, eqn = i), "!!i")
+  expect_warning(constant(stockflow(), k, eqn = i), "does not exist in the model")
   expect_equal(sfm$variables$eqn, "i")
 
   # No warning when the symbol is a model variable, or is injected

@@ -1368,6 +1368,103 @@ clean_vars_display <- function(vars_display) {
 }
 
 
+# ===== Shared by the simulate, ensemble and verify plots =====
+
+#' Default x-axis title of a time series plot
+#'
+#' @param object Stock-and-flow model.
+#' @returns `"Time"`, followed by the model's time unit in brackets if it has one.
+#' @noRd
+time_axis_title <- function(object) {
+  time_unit <- object[["sim_settings"]][["time_units"]]
+  paste0("Time", ifelse(nzchar(time_unit), paste0(" (", time_unit, ")"), ""))
+}
+
+
+#' Plot title with the subtitle on a second, smaller line
+#'
+#' @param main Title.
+#' @param sub Subtitle.
+#' @param font_size Font size of the subtitle.
+#' @returns Title string with HTML markup.
+#' @noRd
+plot_title <- function(main, sub, font_size) {
+  paste0(main, "<span style='font-size:", font_size, "px;'>\n", sub, "</span>")
+}
+
+
+#' Number of animation frames in prepared plot data
+#'
+#' @param ... Data frames (or NULL) with an optional `.frame` column, as made by
+#'   accumulate_by_time().
+#' @returns Number of distinct frames; 0 if there are none.
+#' @noRd
+count_frames <- function(...) {
+  length(unique(unlist(lapply(list(...), function(d) d[[".frame"]]))))
+}
+
+
+#' Abort for animations the plot cannot show
+#'
+#' Plotly animations do not combine with condition controls or subplot grids,
+#' so a time animation shows one condition in one panel.
+#'
+#' @param animation Resolved `animation` value.
+#' @param condition_display Resolved `condition_display` value.
+#' @param multiple_conditions Whether more than one condition is plotted.
+#' @param call Environment of the plot method, for the error message.
+#' @returns `NULL`, invisibly.
+#' @noRd
+check_animation_layout <- function(animation, condition_display = "subplots",
+                                   multiple_conditions = FALSE,
+                                   call = rlang::caller_env()) {
+  if (animation != "time") {
+    return(invisible())
+  }
+  if (condition_display != "subplots") {
+    cli::cli_abort(c(
+      "x" = "Combining {.arg animation = \"time\"} with {.arg condition_display} controls is not supported yet.",
+      ">" = "Use {.code condition_display = \"subplots\"} or {.code animation = \"none\"}."
+    ), call = call)
+  }
+  if (multiple_conditions) {
+    cli::cli_abort(c(
+      "x" = "Animating multiple conditions at once is not supported.",
+      ">" = "Select a single condition (e.g. {.code condition = 1}) to use {.code animation = \"time\"}."
+    ), call = call)
+  }
+  invisible()
+}
+
+
+#' Finish a simulate, ensemble or verify plot
+#'
+#' Adds the play button and time slider when the plot is animated over time,
+#' sets the format of plotly's download button, and loads the webfont.
+#'
+#' @param pl Plotly object.
+#' @param object Stock-and-flow model, for the time unit on the time slider.
+#' @param animation Resolved `animation` value.
+#' @param n_frames Number of animation frames; only used when animating.
+#' @param control_options Resolved `control_options`.
+#' @inheritParams plot.simulate_stockflow
+#' @returns Plotly object.
+#' @noRd
+finish_result_plot <- function(pl, object, animation, n_frames, control_options,
+                               font_family, font_size) {
+  if (animation == "time") {
+    pl <- add_time_animation_controls(pl,
+      time_unit = object[["sim_settings"]][["time_units"]] %||% "",
+      font_family = font_family,
+      font_size = font_size,
+      frame_ms = resolve_frame_ms(control_options, n_frames),
+      transition_ms = control_options[["transition_ms"]]
+    )
+  }
+  apply_webfont(set_plotly_export_format(pl), font_family)
+}
+
+
 #' Plot timeseries of simulation
 #'
 #' Visualize simulation results of a stock-and-flow model. Plot the evolution of stocks over time, with the option of also showing other model variables.
@@ -1556,65 +1653,44 @@ plot.simulate_stockflow <- function(x,
   }
 
   dots <- list(...)
-
-  # Extract optional parameters with defaults
-  time_unit <- x[["object"]][["sim_settings"]][["time_units"]]
   params <- extract_plot_params(dots, defaults = list(
     main = x[["object"]][["meta"]][["name"]],
     sub = "",
-    xlab = paste0("Time", ifelse(nzchar(time_unit), paste0(" (", time_unit, ")"), "")),
+    xlab = time_axis_title(x[["object"]]),
     ylab = ""
   ))
-  main <- params$main
-  sub <- params$sub
-  xlab <- params$xlab
-  ylab <- params$ylab
-
-  # Append subtitle to main title
-  main <- paste0(main, "<span style='font-size:", font_size, "px;'>\n", sub, "</span>")
+  title <- plot_title(params[["main"]], params[["sub"]], font_size)
+  xlab <- params[["xlab"]]
+  ylab <- params[["ylab"]]
 
   out <- prep_plot(
     x[["object"]], "sim", x[["df"]], x[["constants"]], show_constants,
     vars, palette, colors, wrap_width, format_label,
     order = order
   )
-  highlight_names <- out[["highlight_names"]]
-  nonhighlight_names <- out[["nonhighlight_names"]]
-  df_highlight <- out[["df_highlight"]]
-  df_nonhighlight <- out[["df_nonhighlight"]]
   colors <- out[["colors"]]
+  labels <- out[["labels"]]
   var_types <- out[["var_types"]]
 
-  # Resolve per-variable line widths keyed by variable name (a single value, a named
-  # per-variable vector, or a positional vector). Trajectories are the only
-  # layer a simple simulation draws.
+  # Resolve per-variable line widths (a single value, a named per-variable
+  # vector, or a positional vector) and dash styles, keyed by display label.
   line_width <- expand_aes(line_width, out[["var_names"]],
     default = 2, arg = "line_width", validate = "positive",
-    display_names = out[["labels"]], valid_names = out[["style_names"]]
+    display_names = labels, valid_names = out[["style_names"]]
   )
-  line_type <- resolve_line_type(line_type, out[["var_names"]], unname(var_types[out[["labels"]]]),
-    display_names = out[["labels"]], valid_names = out[["style_names"]]
+  line_type <- resolve_line_type(line_type, out[["var_names"]], unname(var_types[labels]),
+    display_names = labels, valid_names = out[["style_names"]]
   )
 
-  labels <- out[["labels"]]
+  # Stocks and the other variables are drawn in separate panels ("role
+  # panels"), one above the other or side by side, unless drawn jointly.
   stock_labels <- labels[unname(var_types[labels]) == "stock"]
   nonstock_labels <- labels[unname(var_types[labels]) %in% c("flow", "aux", "constant", "lookup")]
   role_panels <- vars_display != "joint" && length(nonstock_labels) > 0L
+  two_panels <- role_panels && length(stock_labels) > 0L
+  hstack <- role_panels && vars_display == "hstack"
   fill_aes <- flow_fill_aes(labels, var_types, colors, fill_flows = fill_flows)
   fills_flows <- any(!is.na(fill_aes[["fill"]]) & nzchar(fill_aes[["fill"]]))
-
-  # For time animation, cumulatively reveal each trajectory frame by frame.
-  if (animation == "time" && !role_panels) {
-    df_highlight <- accumulate_by_time(df_highlight,
-      max_frames = control_options[["max_frames"]]
-    )
-    df_nonhighlight <- accumulate_by_time(df_nonhighlight,
-      max_frames = control_options[["max_frames"]]
-    )
-    frame <- ~.frame
-  } else {
-    frame <- NULL
-  }
 
   # WebGL is fast for ordinary lines, but Plotly fill areas and animation frames
   # need SVG scatter for reliable rendering, so silently fall back to `scatter`
@@ -1623,59 +1699,48 @@ plot.simulate_stockflow <- function(x,
 
   if (role_panels) {
     df_all <- combine_prepped_sim_data(out)
-    panels <- list()
-    frame_panels <- list()
-    if (length(stock_labels) > 0L) {
-      df_stock <- df_all[as.character(df_all[["variable"]]) %in% stock_labels, , drop = FALSE]
-      panels[["stock"]] <- build_sim_trace_panel(df_stock,
-        colors = colors, line_width = line_width, line_type = line_type,
-        show_legend = show_legend, type = trace_type,
-        frame = NULL
-      )
-      if (animation == "time") {
-        df_stock_frame <- accumulate_by_time(df_stock, max_frames = control_options[["max_frames"]])
-        frame_panels[["stock"]] <- build_sim_trace_panel(df_stock_frame,
-          colors = colors, line_width = line_width, line_type = line_type,
-          show_legend = show_legend, type = trace_type,
-          frame = ~.frame
-        )
+    panel_labels <- list(stock = stock_labels, nonstock = nonstock_labels)
+    panel_labels <- panel_labels[lengths(panel_labels) > 0L]
+
+    # One panel per role. For time animation, a second set of panels holds the
+    # cumulatively revealed trajectories, one frame per time point.
+    build_panel <- function(role, animate) {
+      d <- df_all[as.character(df_all[["variable"]]) %in% panel_labels[[role]], , drop = FALSE]
+      if (animate) {
+        d <- accumulate_by_time(d, max_frames = control_options[["max_frames"]])
       }
+      # Only flows are filled, and they are never stocks
+      fill <- if (role == "nonstock") fill_aes else list()
+      build_sim_trace_panel(d,
+        colors = colors, line_width = line_width, line_type = line_type,
+        fill = fill[["fill"]], fillcolor = fill[["fillcolor"]],
+        show_legend = show_legend, type = trace_type,
+        frame = if (animate) ~.frame else NULL
+      )
     }
-    if (length(nonstock_labels) > 0L) {
-      df_nonstock <- df_all[as.character(df_all[["variable"]]) %in% nonstock_labels, , drop = FALSE]
-      panels[["nonstock"]] <- build_sim_trace_panel(df_nonstock,
-        colors = colors, line_width = line_width, line_type = line_type,
-        fill = fill_aes[["fill"]], fillcolor = fill_aes[["fillcolor"]],
-        show_legend = show_legend, type = trace_type,
-        frame = NULL
-      )
-      if (animation == "time") {
-        df_nonstock_frame <- accumulate_by_time(df_nonstock, max_frames = control_options[["max_frames"]])
-        frame_panels[["nonstock"]] <- build_sim_trace_panel(df_nonstock_frame,
-          colors = colors, line_width = line_width, line_type = line_type,
-          fill = fill_aes[["fill"]], fillcolor = fill_aes[["fillcolor"]],
-          show_legend = show_legend, type = trace_type,
-          frame = ~.frame
-        )
-      }
+    panels <- lapply(names(panel_labels), build_panel, animate = FALSE)
+    frame_panels <- if (animation == "time") {
+      lapply(names(panel_labels), build_panel, animate = TRUE)
+    } else {
+      list()
     }
 
-    if (length(panels) > 1L) {
+    if (two_panels) {
       subplot_args <- if (vars_display == "hstack") {
         list(nrows = 1L, heights = NULL, widths = c(0.5, 0.5), shareX = FALSE)
       } else {
         list(nrows = length(panels), heights = c(0.5, 0.5), widths = NULL, shareX = TRUE)
       }
       if (animation == "time") {
-        pl <- subplot_linked_animation(unname(panels),
-          frame_plots = unname(frame_panels),
+        pl <- subplot_linked_animation(panels,
+          frame_plots = frame_panels,
           nrows = subplot_args[["nrows"]],
           heights = subplot_args[["heights"]],
           widths = subplot_args[["widths"]],
           margin = 0.06, shareX = subplot_args[["shareX"]], titleY = TRUE
         )
       } else {
-        pl <- do.call(plotly::subplot, c(unname(panels), list(
+        pl <- do.call(plotly::subplot, c(panels, list(
           nrows = subplot_args[["nrows"]],
           heights = subplot_args[["heights"]],
           widths = subplot_args[["widths"]],
@@ -1686,22 +1751,26 @@ plot.simulate_stockflow <- function(x,
       pl <- if (animation == "time") frame_panels[[1L]] else panels[[1L]]
     }
 
-    n_frames <- if (animation == "time") {
-      length(unique(unlist(lapply(frame_panels, function(panel) {
-        frames <- plotly::plotly_build(panel)[["x"]][["frames"]]
-        vapply(frames, function(frame) frame[["name"]], character(1))
-      }))))
-    } else {
-      0L
-    }
+    n_frames <- length(unique(unlist(lapply(frame_panels, function(panel) {
+      frames <- plotly::plotly_build(panel)[["x"]][["frames"]]
+      vapply(frames, function(frame) frame[["name"]], character(1))
+    }))))
   } else {
-    # Initialize plotly object
-    pl <- plotly::plot_ly()
+    df_highlight <- out[["df_highlight"]]
+    df_nonhighlight <- out[["df_nonhighlight"]]
+    frame <- NULL
+    # For time animation, cumulatively reveal each trajectory frame by frame.
+    if (animation == "time") {
+      df_highlight <- accumulate_by_time(df_highlight,
+        max_frames = control_options[["max_frames"]]
+      )
+      df_nonhighlight <- accumulate_by_time(df_nonhighlight,
+        max_frames = control_options[["max_frames"]]
+      )
+      frame <- ~.frame
+    }
 
-    # Add traces for highlight and nonhighlight variables. WebGL (scattergl) is
-    # used for performance, but plotly animation frames are unreliable under gl, so
-    # fall back to SVG scatter when animating.
-    pl <- add_trace_pair(pl,
+    pl <- add_trace_pair(plotly::plot_ly(),
       df_highlight = df_highlight,
       df_nonhighlight = df_nonhighlight,
       colors = colors,
@@ -1717,31 +1786,23 @@ plot.simulate_stockflow <- function(x,
       frame = frame,
       trace_order = if (!is.null(order)) labels else NULL
     )
-    n_frames <- if (animation == "time") {
-      length(unique(c(df_highlight[[".frame"]], df_nonhighlight[[".frame"]])))
-    } else {
-      0L
-    }
+    n_frames <- count_frames(df_highlight, df_nonhighlight)
   }
 
-  # Customize layout using theme
-  theme <- plotly_theme(
-    font_family = font_family,
-    font_size = font_size
-  )
-
+  theme <- plotly_theme(font_family = font_family, font_size = font_size)
   pl <- plotly::layout(pl,
     legend = theme$legend,
-    title = main,
-    xaxis = list(title = if (role_panels && vars_display == "hstack") "" else xlab, font = list(size = font_size)),
-    xaxis2 = if (role_panels && vars_display == "hstack" && length(stock_labels) > 0L && length(nonstock_labels) > 0L) list(title = "", font = list(size = font_size)) else NULL,
+    title = title,
+    xaxis = list(title = if (hstack) "" else xlab, font = list(size = font_size)),
+    xaxis2 = if (hstack && two_panels) list(title = "", font = list(size = font_size)) else NULL,
     yaxis = list(title = ylab, font = list(size = font_size)),
-    yaxis2 = if (role_panels && length(stock_labels) > 0L && length(nonstock_labels) > 0L) list(title = ylab, font = list(size = font_size)) else NULL,
+    yaxis2 = if (two_panels) list(title = ylab, font = list(size = font_size)) else NULL,
     font = theme$font,
     margin = theme$margin
   )
 
-  if (role_panels && vars_display == "hstack" && nzchar(xlab)) {
+  # Side by side, the panels share one x-axis title, centred below both
+  if (hstack && nzchar(xlab)) {
     pl <- plotly::layout(pl,
       margin = list(b = max(theme$margin$b, 75)),
       annotations = list(list(
@@ -1758,38 +1819,28 @@ plot.simulate_stockflow <- function(x,
     )
   }
 
-  # If there is only one trace, legend doesn't show
-  if (show_legend && (length(highlight_names) + length(nonhighlight_names)) == 1) {
+  # Plotly hides the legend of a plot with a single trace
+  if (show_legend && length(labels) == 1L) {
     pl <- plotly::layout(pl, showlegend = TRUE)
   }
 
-  # Set x-axis limits if specified
   if ("xlim" %in% names(dots)) {
     pl <- plotly::layout(pl,
       xaxis = list(range = dots[["xlim"]]),
-      xaxis2 = if (role_panels && vars_display == "hstack" && length(stock_labels) > 0L && length(nonstock_labels) > 0L) list(range = dots[["xlim"]]) else NULL
+      xaxis2 = if (hstack && two_panels) list(range = dots[["xlim"]]) else NULL
     )
   }
 
   if ("ylim" %in% names(dots)) {
     pl <- plotly::layout(pl,
       yaxis = list(range = dots[["ylim"]]),
-      yaxis2 = if (role_panels && length(stock_labels) > 0L && length(nonstock_labels) > 0L) list(range = dots[["ylim"]]) else NULL
+      yaxis2 = if (two_panels) list(range = dots[["ylim"]]) else NULL
     )
   }
 
-  # Add play button and time slider for the cumulative reveal animation.
-  if (animation == "time") {
-    pl <- add_time_animation_controls(pl,
-      time_unit = if (is.null(time_unit)) "" else time_unit,
-      font_family = font_family,
-      font_size = font_size,
-      frame_ms = resolve_frame_ms(control_options, n_frames),
-      transition_ms = control_options[["transition_ms"]]
-    )
-  }
-
-  apply_webfont(set_plotly_export_format(pl), font_family)
+  finish_result_plot(pl, x[["object"]], animation, n_frames, control_options,
+    font_family = font_family, font_size = font_size
+  )
 }
 
 
@@ -1937,18 +1988,10 @@ plot.ensemble_stockflow <- function(x,
                                     ...) {
   check_ensemble_stockflow(x)
 
-  user_colors <- colors
-
   condition_display <- .clean_condition_display(condition_display)
   control_options <- resolve_control_options(control_options)
   animation <- .clean_animation(animation)
-
-  if (animation == "time" && condition_display != "subplots") {
-    cli::cli_abort(c(
-      "x" = "Combining {.arg animation = \"time\"} with {.arg condition_display} controls is not supported yet.",
-      ">" = "Use {.code condition_display = \"subplots\"} or {.code animation = \"none\"}."
-    ))
-  }
+  check_animation_layout(animation, condition_display)
 
   # Validate common plot parameters
   validate_plot_params(
@@ -1980,116 +2023,28 @@ plot.ensemble_stockflow <- function(x,
 
   dots <- list(...)
 
-  # Resolve the central tendency and spread choices against the statistics that
-  # are actually present in the ensemble summary. Both arguments are preference
-  # vectors: the first available option wins, otherwise we fall back to "none".
-  summary_cols <- names(x[["summary"]])
+  # The central line and band to draw, as far as the saved statistics allow
+  stats <- ensemble_plot_stats(central, spread, names(x[["summary"]]))
+  central_tendency <- stats[["central"]]
 
-  if (isFALSE(central)) central <- "none"
-  # Lenient matching: accept e.g. "medians" or "Mean" for "median"/"mean".
-  central <- normalize_synonyms(central, central_synonyms())
-  invalid_central <- setdiff(central, c("mean", "median", "none"))
-  if (length(invalid_central) > 0) {
-    cli::cli_abort(c(
-      "x" = "Invalid {.arg central} value{?s}: {.val {invalid_central}}.",
-      "i" = "{.arg central} must be one or more of {.code 'mean'}, {.code 'median'}, or {.code 'none'}."
-    ))
-  }
-  # Lenient matching: accept e.g. "quantiles" or "SDs" for "quantile"/"sd".
-  spread <- normalize_synonyms(spread, spread_synonyms())
-  invalid_spread <- setdiff(spread, c("quantile", "sd", "range", "none"))
-  if (length(invalid_spread) > 0) {
-    cli::cli_abort(c(
-      "x" = "Invalid {.arg spread} value{?s}: {.val {invalid_spread}}.",
-      "i" = "{.arg spread} must be one or more of {.code 'quantile'}, {.code 'sd'}, {.code 'range'}, or {.code 'none'}."
-    ))
-  }
-
-  central_avail <- intersect(c("mean", "median"), summary_cols)
-  central_tendency <- resolve_summary_choice(central, central_avail)
-  if (central_tendency == "none" && !("none" %in% central)) {
-    cli::cli_warn(c(
-      "!" = "None of the requested {.arg central} statistics are saved in the ensemble summary.",
-      "i" = "Saved central statistics: {.val {central_avail}}.",
-      ">" = "Re-run {.fn ensemble} with {.code central =
-      {.val {central}}}."
-    ))
-  }
-
-  quant_cols <- grep("^quant[0-9]+$", summary_cols, value = TRUE)
-  spread_avail <- character(0)
-  if (length(quant_cols) > 0) spread_avail <- c(spread_avail, "quantile")
-  if ("sd" %in% summary_cols && central_tendency != "none") {
-    spread_avail <- c(spread_avail, "sd")
-  }
-  if (all(c("min", "max") %in% summary_cols)) {
-    spread_avail <- c(spread_avail, "range")
-  }
-  spread_resolved <- resolve_summary_choice(spread, spread_avail)
-  if (spread_resolved == "none" && !("none" %in% spread)) {
-    cli::cli_warn(c(
-      "!" = "None of the requested {.arg spread} options are saved in the ensemble summary.",
-      "i" = "Saved spread options: {.val {spread_avail}}.",
-      # "i" = "{.code 'quantile'} needs quantile columns; {.code 'sd'} needs the {.field sd} statistic and a central line; {.code 'range'} needs the {.field min} and {.field max} statistics.",
-      ">" = "Re-run {.fn ensemble} with {.code spread =
-      {.val {spread}}}."
-    ))
-  }
-
-  # Build default subtitle based on plot type, central tendency and spread
-  band_txt <- if (spread_resolved == "quantile") {
-    paste0("[", min(x[["quantiles"]]), ", ", max(x[["quantiles"]]), "] confidence interval")
-  } else if (spread_resolved == "sd") {
-    "+/- 1 SD band"
-  } else if (spread_resolved == "range") {
-    "min-max range"
-  } else {
-    ""
-  }
-  default_sub <- if (which == "summary") {
-    lead <- paste(c(
-      if (central_tendency != "none") title_case_ascii(central_tendency) else NULL,
-      if (nzchar(band_txt)) band_txt else NULL
-    ), collapse = " with ")
-    paste0(
-      if (nzchar(lead)) paste0(lead, " of ") else "",
-      x[["n"]], " simulation", ifelse(x[["n"]] == 1, "", "s")
-    )
-  } else if (which == "sims") {
-    paste0(
-      ifelse(central_tendency == "none", "",
-        paste0(title_case_ascii(central_tendency), " with ")
-      ),
-      length(sim), "/", x[["n"]], " simulation",
-      ifelse(x[["n"]] == 1, "", "s")
-    )
-  }
-
-  # Extract optional parameters with defaults
-  time_unit <- x[["object"]][["sim_settings"]][["time_units"]]
   params <- extract_plot_params(dots, defaults = list(
     main = paste0("Ensemble of ", x[["object"]][["meta"]][["name"]]),
-    xlab = paste0("Time", ifelse(nzchar(time_unit), paste0(" (", time_unit, ")"), "")),
+    xlab = time_axis_title(x[["object"]]),
     ylab = "",
-    sub = default_sub,
+    sub = ensemble_subtitle(x, which, central_tendency, stats[["spread"]], sim),
     alpha = alpha
   ))
-  main <- params$main
-  xlab <- params$xlab
-  ylab <- params$ylab
-  sub <- params$sub
-  alpha <- params$alpha
+  title <- plot_title(params[["main"]], params[["sub"]], font_size)
+  xlab <- params[["xlab"]]
+  ylab <- params[["ylab"]]
+  alpha <- params[["alpha"]]
 
-  # Append subtitle to main title
-  main <- paste0(main, "<span style='font-size:", font_size, "px;'>\n", sub, "</span>")
-
-  if (!is.null(x[["summary"]])) {
-    summary_df <- x[["summary"]]
-  } else {
+  if (is.null(x[["summary"]])) {
     cli::cli_abort(c(
       "x" = "The ensemble object does not contain summary statistics."
     ))
   }
+  summary_df <- x[["summary"]]
 
   # Validate condition index
   if ("condition" %in% passed_arg) {
@@ -2116,52 +2071,37 @@ plot.ensemble_stockflow <- function(x,
   # condition's summary overlaid in one plot.
   summary_df <- summary_df[summary_df[["condition"]] %in% condition, , drop = FALSE]
 
-  # Ensure there aren't more rows than condition
+  # Ensure there aren't more rows than conditions
   nrows <- min(nrows, length(condition))
-
-  # Whether to create subplots or not
-  create_subplots <- length(condition) > 1
-
-  # Plotly animations do not compose with subplot grids, so time animation is
-  # only supported for a single condition (one panel).
-  if (animation == "time" && create_subplots) {
-    cli::cli_abort(c(
-      "x" = "Animating multiple conditions at once is not supported.",
-      ">" = "Select a single condition (e.g. {.code condition = 1}) to use {.code animation = \"time\"}."
-    ))
-  }
+  check_animation_layout(animation, multiple_conditions = length(condition) > 1)
 
   # To plot individual simulation trajectories, extract df
   if (which == "sims") {
-    if (!is.null(x[["df"]])) {
-      df <- x[["df"]]
-
-      # Validate and apply sim filter
-      if ("sim" %in% passed_arg) {
-        .check_sim_index(sim, x[["n"]])
-      }
-
-      # Filter by simulation index and selected condition(s)
-      df <- df[df[["sim"]] %in% sim & df[["condition"]] %in% condition, , drop = FALSE]
-    } else {
+    if (is.null(x[["df"]])) {
       cli::cli_abort(c(
         "x" = "No simulation data available.",
         "i" = "Individual simulation data is required for {.code which = 'sims'}.",
         ">" = "Run {.fn ensemble} with {.code save_sims = TRUE}."
       ))
     }
-  } else if (which == "summary") {
+    if ("sim" %in% passed_arg) {
+      .check_sim_index(sim, x[["n"]])
+    }
+    df <- x[["df"]]
+    # Filter by simulation index and selected condition(s)
+    df <- df[df[["sim"]] %in% sim & df[["condition"]] %in% condition, , drop = FALSE]
+  } else {
     if ("sim" %in% passed_arg) {
       cli::cli_inform(c(
         "i" = "The {.arg sim} argument is ignored when {.code which = 'summary'}.",
         ">" = "Set {.code which = 'sims'} to plot individual trajectories."
       ))
     }
-
     df <- NULL
   }
 
-  # Prepare for plotting
+  # Prepare for plotting. The summary decides the variables, their labels and
+  # their colours, for the trajectories as well.
   out <- prep_plot(x[["object"]], "ensemble", summary_df,
     constants = x[["constants"]][["summary"]], show_constants = show_constants,
     vars = vars, palette = palette, colors = colors,
@@ -2169,7 +2109,6 @@ plot.ensemble_stockflow <- function(x,
   )
   summary_df_highlight <- out[["df_highlight"]]
   summary_df_nonhighlight <- out[["df_nonhighlight"]]
-  colors <- out[["colors"]]
   labels <- out[["labels"]]
   var_names <- out[["var_names"]]
   var_types <- out[["var_types"]]
@@ -2200,13 +2139,13 @@ plot.ensemble_stockflow <- function(x,
   )
 
   if (which == "sims") {
-    out <- prep_plot(x[["object"]], "ensemble", df,
+    sims_out <- prep_plot(x[["object"]], "ensemble", df,
       constants = x[["constants"]][["df"]], show_constants = show_constants,
-      vars = vars, palette = palette, colors = user_colors,
+      vars = vars, palette = palette, colors = colors,
       wrap_width = wrap_width, format_label = format_label, order = order
     )
-    df_highlight <- out[["df_highlight"]]
-    df_nonhighlight <- out[["df_nonhighlight"]]
+    df_highlight <- sims_out[["df_highlight"]]
+    df_nonhighlight <- sims_out[["df_nonhighlight"]]
   } else {
     df_highlight <- df_nonhighlight <- NULL
   }
@@ -2214,6 +2153,7 @@ plot.ensemble_stockflow <- function(x,
   # For time animation, cumulatively reveal trajectories. Accumulate before
   # splitting by condition so each row keeps its condition; per-frame line
   # breaking happens later in plot_ensemble_helper().
+  frame <- NULL
   if (animation == "time") {
     mf <- control_options[["max_frames"]]
     summary_df_highlight <- accumulate_by_time(summary_df_highlight, max_frames = mf)
@@ -2221,111 +2161,27 @@ plot.ensemble_stockflow <- function(x,
     df_highlight <- accumulate_by_time(df_highlight, max_frames = mf)
     df_nonhighlight <- accumulate_by_time(df_nonhighlight, max_frames = mf)
     frame <- ~.frame
-  } else {
-    frame <- NULL
   }
 
-  # Whether to replace the subplot grid with a single condition selector.
-  condition_control <- condition_display %in% c("slider", "dropdown")
-
-  # Resolve the band bounds based on the spread choice. `q_low`/`q_high` are the
-  # column names the helper draws the band from; NULL means no band.
-  if (spread_resolved == "quantile") {
-    # quant{i} corresponds to x[["quantiles"]][i]; pick lowest & highest prob.
-    probs <- x[["quantiles"]]
-    qi <- as.integer(sub("^quant", "", quant_cols))
-    ord <- order(probs[qi])
-    q_low <- quant_cols[ord[1]]
-    q_high <- quant_cols[ord[length(ord)]]
-  } else if (spread_resolved == "sd") {
-    # Build a symmetric central +/- sd band as explicit columns.
-    add_sd_band <- function(d) {
-      if (is.null(d) || nrow(d) == 0) {
-        return(d)
-      }
-      d[[".band_low"]] <- d[[central_tendency]] - d[["sd"]]
-      d[[".band_high"]] <- d[[central_tendency]] + d[["sd"]]
-      d
-    }
-    summary_df_highlight <- add_sd_band(summary_df_highlight)
-    summary_df_nonhighlight <- add_sd_band(summary_df_nonhighlight)
-    q_low <- ".band_low"
-    q_high <- ".band_high"
-  } else if (spread_resolved == "range") {
-    # Band spans the min and max statistics directly.
-    q_low <- "min"
-    q_high <- "max"
-  } else {
-    q_low <- NULL
-    q_high <- NULL
+  # Columns of the band's lower and upper bound; a +/- 1 SD band gets its own
+  # columns.
+  band <- ensemble_band(stats[["spread"]], x[["quantiles"]], stats[["quant_cols"]])
+  if (stats[["spread"]] == "sd") {
+    summary_df_highlight <- add_sd_band(summary_df_highlight, central_tendency)
+    summary_df_nonhighlight <- add_sd_band(summary_df_nonhighlight, central_tendency)
   }
 
-  # Check whether there are multiple time points
-  mode <- ifelse(length(unique(summary_df[["time"]])) == 1, "markers", "lines")
-
-  # Per-subplot theme is invariant across conditions; compute once.
-  subplot_theme <- plotly_theme(font_family = font_family, font_size = font_size)
-
-  # Plot
-  if (condition_control) {
-    # Build one (non-subplot) plot per condition, then merge into a single
-    # figure controlled by a slider or dropdown.
-    hl_by <- split_by_cond(df_highlight)
-    nhl_by <- split_by_cond(df_nonhighlight)
-    shl_by <- split_by_cond(summary_df_highlight)
-    snhl_by <- split_by_cond(summary_df_nonhighlight)
-
-    pl_list <- lapply(seq_along(condition), function(j_idx) {
-      j_name <- condition[j_idx]
-      plot_ensemble_helper(
-        subplot_label = "",
-        which = which,
-        create_subplots = FALSE,
-        summary_df_highlight = get_cond(shl_by, j_name, summary_df_highlight),
-        summary_df_nonhighlight = get_cond(snhl_by, j_name, summary_df_nonhighlight),
-        df_highlight = get_cond(hl_by, j_name, df_highlight),
-        df_nonhighlight = get_cond(nhl_by, j_name, df_nonhighlight),
-        central_tendency = central_tendency,
-        lw = lw,
-        al = al,
-        q_low = q_low,
-        q_high = q_high,
-        mode = mode,
-        colors = colors,
-        show_legend = show_legend,
-        line_type = line_type,
-        dots = dots,
-        main = main,
-        xlab = xlab, ylab = ylab,
-        font_family = font_family,
-        font_size = font_size,
-        theme = subplot_theme,
-        frame = frame,
-        webgl = webgl
-      )
-    })
-
-    control_theme <- plotly_theme(
-      font_family = font_family, font_size = font_size, margin_t = 100
-    )
-
+  # The slider or dropdown labels each condition by its parameter values
+  control_args <- NULL
+  if (condition_display != "subplots") {
     if (is.null(x[["conditions"]])) {
       cond_tbl <- data.frame()
     } else {
       cond_tbl <- as.data.frame(x[["conditions"]])
       cond_tbl <- cond_tbl[, setdiff(names(cond_tbl), "condition"), drop = FALSE]
     }
-
-    pl <- assemble_condition_control_plot(
-      pl_list,
-      condition_ids = condition,
-      type = condition_display,
-      labels = ensemble_condition_labels(
-        cond_tbl, x[["object"]], condition, format_label
-      ),
-      theme = control_theme,
-      main = main, xlab = xlab, ylab = ylab,
-      font_family = font_family, font_size = font_size,
+    control_args <- list(
+      labels = ensemble_condition_labels(cond_tbl, x[["object"]], condition, format_label),
       condition_table = cond_tbl,
       cross = isTRUE(x[["cross"]]),
       object = x[["object"]],
@@ -2333,142 +2189,354 @@ plot.ensemble_stockflow <- function(x,
       spacing = control_options[["spacing"]],
       format_label = format_label
     )
-  } else if (!create_subplots) {
-    j_idx <- 1
-    j_name <- condition[j_idx]
-    pl <- plot_ensemble_helper(
-      subplot_label = ifelse(label_subplots, paste0("Condition ", j_name), ""),
-      which = which,
-      create_subplots = create_subplots,
+  }
+
+  pl <- plot_condition_panels(
+    frames = list(
       summary_df_highlight = summary_df_highlight,
       summary_df_nonhighlight = summary_df_nonhighlight,
       df_highlight = df_highlight,
-      df_nonhighlight = df_nonhighlight,
+      df_nonhighlight = df_nonhighlight
+    ),
+    ids = condition,
+    panel_args = list(
+      which = which,
       central_tendency = central_tendency,
       lw = lw,
       al = al,
-      q_low = q_low,
-      q_high = q_high,
-      mode = mode,
-      colors = colors,
+      q_low = band[["low"]],
+      q_high = band[["high"]],
+      # Markers instead of lines when there is a single time point
+      mode = ifelse(length(unique(summary_df[["time"]])) == 1, "markers", "lines"),
+      colors = out[["colors"]],
       line_type = line_type,
-      show_legend = show_legend,
       dots = dots,
-      main = main,
+      frame = frame,
+      webgl = webgl
+    ),
+    condition_display = condition_display,
+    panel_label = if (label_subplots) function(id) paste0("Condition ", id),
+    control_args = control_args,
+    nrows = nrows, margin = margin, shareX = shareX, shareY = shareY,
+    show_legend = show_legend,
+    title = title, xlab = xlab, ylab = ylab,
+    font_family = font_family, font_size = font_size
+  )
+
+  finish_result_plot(pl, x[["object"]], animation,
+    n_frames = count_frames(
+      summary_df_highlight, summary_df_nonhighlight, df_highlight, df_nonhighlight
+    ),
+    control_options = control_options,
+    font_family = font_family, font_size = font_size
+  )
+}
+
+
+#' Resolve which central line and band an ensemble plot draws
+#'
+#' `central` and `spread` are preferences in order: the first one the saved
+#' summary statistics support is used, otherwise none (with a warning, unless
+#' `"none"` was among the preferences).
+#'
+#' @param central,spread As in [plot.ensemble_stockflow()].
+#' @param summary_cols Column names of the ensemble summary.
+#' @param call Environment of the plot method, for error messages.
+#' @returns List with `central` ("mean", "median" or "none"), `spread`
+#'   ("quantile", "sd", "range" or "none") and `quant_cols` (the quantile
+#'   columns of the summary).
+#' @noRd
+ensemble_plot_stats <- function(central, spread, summary_cols,
+                                call = rlang::caller_env()) {
+  if (isFALSE(central)) central <- "none"
+  # Lenient matching: accept e.g. "medians" or "Mean" for "median"/"mean".
+  central <- normalize_synonyms(central, central_synonyms())
+  invalid_central <- setdiff(central, c("mean", "median", "none"))
+  if (length(invalid_central) > 0) {
+    cli::cli_abort(c(
+      "x" = "Invalid {.arg central} value{?s}: {.val {invalid_central}}.",
+      "i" = "{.arg central} must be one or more of {.code 'mean'}, {.code 'median'}, or {.code 'none'}."
+    ), call = call)
+  }
+  # Lenient matching: accept e.g. "quantiles" or "SDs" for "quantile"/"sd".
+  spread <- normalize_synonyms(spread, spread_synonyms())
+  invalid_spread <- setdiff(spread, c("quantile", "sd", "range", "none"))
+  if (length(invalid_spread) > 0) {
+    cli::cli_abort(c(
+      "x" = "Invalid {.arg spread} value{?s}: {.val {invalid_spread}}.",
+      "i" = "{.arg spread} must be one or more of {.code 'quantile'}, {.code 'sd'}, {.code 'range'}, or {.code 'none'}."
+    ), call = call)
+  }
+
+  central_avail <- intersect(c("mean", "median"), summary_cols)
+  central_tendency <- resolve_summary_choice(central, central_avail)
+  if (central_tendency == "none" && !("none" %in% central)) {
+    cli::cli_warn(c(
+      "!" = "None of the requested {.arg central} statistics are saved in the ensemble summary.",
+      "i" = "Saved central statistics: {.val {central_avail}}.",
+      ">" = "Re-run {.fn ensemble} with {.code central =
+      {.val {central}}}."
+    ))
+  }
+
+  quant_cols <- grep("^quant[0-9]+$", summary_cols, value = TRUE)
+  spread_avail <- character(0)
+  if (length(quant_cols) > 0) spread_avail <- c(spread_avail, "quantile")
+  # A +/- 1 SD band is drawn around the central line
+  if ("sd" %in% summary_cols && central_tendency != "none") {
+    spread_avail <- c(spread_avail, "sd")
+  }
+  if (all(c("min", "max") %in% summary_cols)) {
+    spread_avail <- c(spread_avail, "range")
+  }
+  spread_resolved <- resolve_summary_choice(spread, spread_avail)
+  if (spread_resolved == "none" && !("none" %in% spread)) {
+    cli::cli_warn(c(
+      "!" = "None of the requested {.arg spread} options are saved in the ensemble summary.",
+      "i" = "Saved spread options: {.val {spread_avail}}.",
+      ">" = "Re-run {.fn ensemble} with {.code spread =
+      {.val {spread}}}."
+    ))
+  }
+
+  list(central = central_tendency, spread = spread_resolved, quant_cols = quant_cols)
+}
+
+
+#' Default subtitle of an ensemble plot
+#'
+#' E.g. `"Mean with [0.025, 0.975] confidence interval of 100 simulations"`, or
+#' `"Mean with 10/100 simulations"` for individual trajectories.
+#'
+#' @param x Ensemble.
+#' @param which `"summary"` or `"sims"`.
+#' @param central_tendency,spread Resolved by ensemble_plot_stats().
+#' @param sim Indices of the plotted trajectories.
+#' @returns Subtitle.
+#' @noRd
+ensemble_subtitle <- function(x, which, central_tendency, spread, sim) {
+  band_txt <- if (spread == "quantile") {
+    paste0("[", min(x[["quantiles"]]), ", ", max(x[["quantiles"]]), "] confidence interval")
+  } else if (spread == "sd") {
+    "+/- 1 SD band"
+  } else if (spread == "range") {
+    "min-max range"
+  } else {
+    ""
+  }
+  n_txt <- paste0(" simulation", ifelse(x[["n"]] == 1, "", "s"))
+  if (which == "summary") {
+    lead <- paste(c(
+      if (central_tendency != "none") title_case_ascii(central_tendency) else NULL,
+      if (nzchar(band_txt)) band_txt else NULL
+    ), collapse = " with ")
+    paste0(if (nzchar(lead)) paste0(lead, " of ") else "", x[["n"]], n_txt)
+  } else if (which == "sims") {
+    paste0(
+      ifelse(central_tendency == "none", "",
+        paste0(title_case_ascii(central_tendency), " with ")
+      ),
+      length(sim), "/", x[["n"]], n_txt
+    )
+  }
+}
+
+
+#' Summary columns that bound an ensemble plot's band
+#'
+#' @param spread Band type, resolved by ensemble_plot_stats().
+#' @param quantiles Probabilities of the saved quantiles.
+#' @param quant_cols Quantile columns of the summary; `quant{i}` holds the
+#'   quantile for probability `quantiles[i]`.
+#' @returns List with the `low` and `high` column names; both `NULL` for no band.
+#' @noRd
+ensemble_band <- function(spread, quantiles, quant_cols) {
+  if (spread == "quantile") {
+    # The lowest and highest probability
+    qi <- as.integer(sub("^quant", "", quant_cols))
+    ord <- order(quantiles[qi])
+    list(low = quant_cols[ord[1]], high = quant_cols[ord[length(ord)]])
+  } else if (spread == "sd") {
+    # Columns added by add_sd_band()
+    list(low = ".band_low", high = ".band_high")
+  } else if (spread == "range") {
+    list(low = "min", high = "max")
+  } else {
+    list(low = NULL, high = NULL)
+  }
+}
+
+
+#' Add the bounds of a +/- 1 SD band around the central line
+#'
+#' @param d Summary data frame, or NULL.
+#' @param central_tendency Column of the central line ("mean" or "median").
+#' @returns `d` with columns `.band_low` and `.band_high`.
+#' @noRd
+add_sd_band <- function(d, central_tendency) {
+  if (is.null(d) || nrow(d) == 0) {
+    return(d)
+  }
+  d[[".band_low"]] <- d[[central_tendency]] - d[["sd"]]
+  d[[".band_high"]] <- d[[central_tendency]] + d[["sd"]]
+  d
+}
+
+
+#' Draw one panel per condition
+#'
+#' Shared by the ensemble and verify plots. With `condition_display =
+#' "subplots"`, draws the conditions as a grid of panels, or one plot if there
+#' is a single condition. With `"slider"` or `"dropdown"`, draws one condition at
+#' a time, with a control to switch between them.
+#'
+#' @param frames Named list of the data frames plot_ensemble_helper() draws
+#'   (`summary_df_highlight`, `summary_df_nonhighlight`, `df_highlight`,
+#'   `df_nonhighlight`), for all conditions; elements may be `NULL`.
+#' @param ids Conditions to draw, in order.
+#' @param panel_args Named list of the other arguments of plot_ensemble_helper()
+#'   that are the same for every panel: `which`, `central_tendency`, `lw`,
+#'   `al`, `q_low`, `q_high`, `mode`, `colors`, `line_type`, `dots`, `frame`
+#'   and `webgl`.
+#' @param condition_display Resolved `condition_display` value.
+#' @param panel_label Function of a condition id returning its panel title, or
+#'   `NULL` for untitled panels.
+#' @param control_args Named list of the arguments of
+#'   assemble_condition_control_plot() that differ between plots: `labels`,
+#'   and optionally `condition_table`, `cross`, `object`, `max_labels`,
+#'   `spacing`, `format_label` and `tick_labels`. Only used for a slider or
+#'   dropdown.
+#' @param title Plot title, including the subtitle.
+#' @inheritParams plot.ensemble_stockflow
+#' @returns Plotly object.
+#' @noRd
+plot_condition_panels <- function(frames, ids, panel_args, condition_display,
+                                  panel_label, control_args,
+                                  nrows, margin, shareX, shareY, show_legend,
+                                  title, xlab, ylab, font_family, font_size) {
+  subplot_theme <- plotly_theme(font_family = font_family, font_size = font_size)
+  panel <- function(frames, subplot_label, create_subplots, show_legend) {
+    plot_ensemble_helper(
+      subplot_label = subplot_label,
+      which = panel_args[["which"]],
+      create_subplots = create_subplots,
+      summary_df_highlight = frames[["summary_df_highlight"]],
+      summary_df_nonhighlight = frames[["summary_df_nonhighlight"]],
+      df_highlight = frames[["df_highlight"]],
+      df_nonhighlight = frames[["df_nonhighlight"]],
+      central_tendency = panel_args[["central_tendency"]],
+      lw = panel_args[["lw"]],
+      al = panel_args[["al"]],
+      q_low = panel_args[["q_low"]],
+      q_high = panel_args[["q_high"]],
+      mode = panel_args[["mode"]],
+      colors = panel_args[["colors"]],
+      line_type = panel_args[["line_type"]],
+      show_legend = show_legend,
+      dots = panel_args[["dots"]],
+      main = title,
       xlab = xlab, ylab = ylab,
       font_family = font_family,
       font_size = font_size,
       theme = subplot_theme,
-      frame = frame,
-      webgl = webgl
+      frame = panel_args[["frame"]],
+      webgl = panel_args[["webgl"]]
     )
-  } else {
-    # Pre-split every condition-filtered frame once instead of re-scanning the
-    # full frame with a `condition == j_name` filter on every iteration.
-    hl_by <- split_by_cond(df_highlight)
-    nhl_by <- split_by_cond(df_nonhighlight)
-    shl_by <- split_by_cond(summary_df_highlight)
-    snhl_by <- split_by_cond(summary_df_nonhighlight)
+  }
 
-    # Create a list of plotly objects for each condition
-    pl_list <- list()
-    for (j_idx in seq_along(condition)) {
-      j_name <- condition[j_idx]
+  condition_control <- condition_display %in% c("slider", "dropdown")
 
-      pl_list[[j_idx]] <- plot_ensemble_helper(
-        subplot_label = ifelse(label_subplots, paste0("Condition ", j_name), ""),
-        which = which,
-        create_subplots = create_subplots,
-        summary_df_highlight = get_cond(shl_by, j_name, summary_df_highlight),
-        summary_df_nonhighlight = get_cond(snhl_by, j_name, summary_df_nonhighlight),
-        df_highlight = get_cond(hl_by, j_name, df_highlight),
-        df_nonhighlight = get_cond(nhl_by, j_name, df_nonhighlight),
-        central_tendency = central_tendency,
-        lw = lw,
-        al = al,
-        q_low = q_low,
-        q_high = q_high,
-        mode = mode,
-        colors = colors,
-        # Only show legend if it's the last subplot
-        show_legend = ifelse(j_idx != length(condition), FALSE, show_legend),
-        line_type = line_type,
-        dots = dots,
-        main = main,
-        xlab = xlab, ylab = ylab,
-        font_family = font_family,
-        font_size = font_size,
-        theme = subplot_theme,
-        frame = frame,
-        webgl = webgl
+  # A single condition: one plot, no grid
+  if (!condition_control && length(ids) == 1L) {
+    return(panel(frames, "", FALSE, show_legend))
+  }
+
+  # Each condition's rows. Split each data frame once, instead of filtering it
+  # again for every condition.
+  by_cond <- lapply(frames, split_by_cond)
+  frames_of <- function(id) {
+    Map(function(lst, template) get_cond(lst, id, template), by_cond, frames)
+  }
+
+  if (condition_control) {
+    # One plot per condition, merged into one figure with a slider or dropdown
+    pl_list <- lapply(ids, function(id) panel(frames_of(id), "", FALSE, show_legend))
+    control_theme <- plotly_theme(
+      font_family = font_family, font_size = font_size, margin_t = 100
+    )
+    return(assemble_condition_control_plot(pl_list,
+      condition_ids = ids,
+      type = condition_display,
+      labels = control_args[["labels"]],
+      theme = control_theme,
+      main = title, xlab = xlab, ylab = ylab,
+      font_family = font_family, font_size = font_size,
+      condition_table = control_args[["condition_table"]],
+      cross = isTRUE(control_args[["cross"]]),
+      object = control_args[["object"]],
+      max_labels = control_args[["max_labels"]],
+      spacing = control_args[["spacing"]],
+      format_label = control_args[["format_label"]],
+      tick_labels = control_args[["tick_labels"]] %||% TRUE
+    ))
+  }
+
+  # A grid with one panel per condition; only the last panel shows the legend
+  pl_list <- lapply(seq_along(ids), function(i) {
+    panel(frames_of(ids[[i]]),
+      subplot_label = if (is.null(panel_label)) "" else panel_label(ids[[i]]),
+      create_subplots = TRUE,
+      show_legend = if (i == length(ids)) show_legend else FALSE
+    )
+  })
+
+  theme <- plotly_theme(
+    font_family = font_family,
+    font_size = font_size,
+    margin_t = 100 # Extra space for the title
+  )
+
+  pl <- plotly::subplot(pl_list,
+    nrows = nrows,
+    margin = margin,
+    shareX = shareX,
+    shareY = shareY,
+    titleY = FALSE,
+    titleX = FALSE
+  ) |>
+    plotly::layout(
+      title = list(text = title),
+      yaxis = list(title = list(text = ylab)),
+      font = theme$font,
+      margin = theme$margin,
+      legend = list(
+        orientation = "h",
+        x = 0.5,
+        y = -0.2,
+        xanchor = "center",
+        yanchor = "top"
       )
-    }
-
-    theme <- plotly_theme(
-      font_family = font_family,
-      font_size = font_size,
-      margin_t = 100 # Extra space for ensemble title
     )
 
-    pl <- plotly::subplot(pl_list,
-      nrows = nrows,
-      margin = margin,
-      shareX = shareX,
-      shareY = shareY,
-      titleY = FALSE,
-      titleX = FALSE
-    ) |>
+  # One x-axis title, centred below the grid
+  if (nzchar(xlab)) {
+    pl <- pl |>
       plotly::layout(
-        title = list(text = main),
-        yaxis = list(title = list(text = ylab)),
-        font = theme$font,
-        margin = theme$margin,
-        legend = list(
-          orientation = "h",
-          x = 0.5,
-          y = -0.2,
-          xanchor = "center",
-          yanchor = "top"
-        )
-      )
-
-    if (nzchar(xlab)) {
-      pl <- pl |>
-        plotly::layout(
-          annotations = list(
-            list(
-              text = xlab,
-              font = list(
-                family = font_family
-                # size = font_size
-              ),
-              xref = "paper",
-              yref = "paper",
-              xanchor = "center", yanchor = "top",
-              x = 0.5, y = -.1,
-              showarrow = FALSE
-            )
+        annotations = list(
+          list(
+            text = xlab,
+            font = list(family = font_family),
+            xref = "paper",
+            yref = "paper",
+            xanchor = "center", yanchor = "top",
+            x = 0.5, y = -.1,
+            showarrow = FALSE
           )
         )
-    }
+      )
   }
 
-  # Add play button and time slider for the cumulative reveal animation.
-  if (animation == "time") {
-    n_frames <- length(unique(c(
-      summary_df_highlight[[".frame"]], summary_df_nonhighlight[[".frame"]],
-      df_highlight[[".frame"]], df_nonhighlight[[".frame"]]
-    )))
-    pl <- add_time_animation_controls(pl,
-      time_unit = if (is.null(time_unit)) "" else time_unit,
-      font_family = font_family,
-      font_size = font_size,
-      frame_ms = resolve_frame_ms(control_options, n_frames),
-      transition_ms = control_options[["transition_ms"]]
-    )
-  }
-
-  apply_webfont(set_plotly_export_format(pl), font_family)
+  pl
 }
 
 
@@ -3119,13 +3187,7 @@ plot.verify_stockflow <- function(x,
   condition_display <- .clean_condition_display(condition_display)
   control_options <- resolve_control_options(control_options)
   animation <- .clean_animation(animation)
-
-  if (animation == "time" && condition_display != "subplots") {
-    cli::cli_abort(c(
-      "x" = "Combining {.arg animation = \"time\"} with {.arg condition_display} controls is not supported yet.",
-      ">" = "Use {.code condition_display = \"subplots\"} or {.code animation = \"none\"}."
-    ))
-  }
+  check_animation_layout(animation, condition_display)
 
   # Validate common plot parameters
   validate_plot_params(
@@ -3141,8 +3203,6 @@ plot.verify_stockflow <- function(x,
     webgl = webgl
   )
 
-  # Get passed arguments
-  passed_arg <- names(as.list(match.call())[-1])
   dots <- list(...)
 
   # Filter simulations based on test, label, status, and condition
@@ -3158,17 +3218,18 @@ plot.verify_stockflow <- function(x,
     df[["sim"]] <- 1
   }
 
-  # Find how many tests and conditions are available after filtering
-  test_column <- paste0(unique(df[["test"]]), collapse = ", ")
-
-  # Test numbers are stored as 1, 2, 3
-  test_nrs <- strsplit(test_column, ", ") |>
+  # Tests and conditions left after filtering. Test numbers are stored as
+  # "1, 2, 3".
+  test_nrs <- paste0(unique(df[["test"]]), collapse = ", ") |>
+    strsplit(", ") |>
     unlist() |>
     trimws() |>
     as.integer()
   n_tests <- length(test_nrs)
   condition_nrs <- unique(df[["condition"]])
   n_conditions <- length(condition_nrs)
+  # The conditions to draw, in the order of `condition`
+  ids <- unique(condition[condition %in% condition_nrs])
 
   # A condition control needs at least two conditions to step through; with a
   # single one (e.g. after filtering) fall back to the plain display.
@@ -3176,18 +3237,7 @@ plot.verify_stockflow <- function(x,
 
   # Ensure there aren't more rows than conditions
   nrows <- min(nrows, n_conditions)
-
-  # Whether to create subplots or not
-  create_subplots <- n_conditions > 1
-
-  # Plotly animations do not compose with subplot grids, so time animation is
-  # only supported for a single condition (one panel).
-  if (animation == "time" && create_subplots) {
-    cli::cli_abort(c(
-      "x" = "Animating multiple conditions at once is not supported.",
-      ">" = "Select a single condition (e.g. {.code condition = 1}) to use {.code animation = \"time\"}."
-    ))
-  }
+  check_animation_layout(animation, multiple_conditions = n_conditions > 1)
 
   # Extract constants from verify object to pass to prep_plot()
   constants <- lapply(condition_nrs, function(y) {
@@ -3200,30 +3250,21 @@ plot.verify_stockflow <- function(x,
   })
   constants <- as.data.frame(do.call(rbind, constants))
 
-  # Build default subtitle
-  default_sub <- paste0(
-    n_tests, " unit test", ifelse(n_tests > 1, "s", ""), " across ",
-    n_conditions, " condition", ifelse(n_conditions > 1, "s", "")
-  )
-
-  # Extract optional parameters with defaults
   sfm <- x[["object"]]
-  time_unit <- sfm[["sim_settings"]][["time_units"]]
   params <- extract_plot_params(dots, defaults = list(
     main = paste0("Unit Tests of ", sfm[["meta"]][["name"]]),
-    xlab = paste0("Time", ifelse(nzchar(time_unit), paste0(" (", time_unit, ")"), "")),
+    xlab = time_axis_title(sfm),
     ylab = "",
-    sub = default_sub,
+    sub = paste0(
+      n_tests, " unit test", ifelse(n_tests > 1, "s", ""), " across ",
+      n_conditions, " condition", ifelse(n_conditions > 1, "s", "")
+    ),
     alpha = alpha
   ))
-  main <- params$main
-  xlab <- params$xlab
-  ylab <- params$ylab
-  sub <- params$sub
-  alpha <- params$alpha
-
-  # Append subtitle to main title
-  main <- paste0(main, "<span style='font-size:", font_size, "px;'>\n", sub, "</span>")
+  title <- plot_title(params[["main"]], params[["sub"]], font_size)
+  xlab <- params[["xlab"]]
+  ylab <- params[["ylab"]]
+  alpha <- params[["alpha"]]
 
   # Prepare for plotting
   out <- prep_plot(sfm, "verify", df,
@@ -3233,7 +3274,6 @@ plot.verify_stockflow <- function(x,
   )
   df_highlight <- out[["df_highlight"]]
   df_nonhighlight <- out[["df_nonhighlight"]]
-  colors <- out[["colors"]]
   labels <- out[["labels"]]
   var_names <- out[["var_names"]]
   var_types <- out[["var_types"]]
@@ -3267,6 +3307,7 @@ plot.verify_stockflow <- function(x,
   )
 
   # For time animation, cumulatively reveal trajectories (see ensemble plot)
+  frame <- NULL
   if (animation == "time") {
     df_highlight <- accumulate_by_time(df_highlight,
       max_frames = control_options[["max_frames"]]
@@ -3275,24 +3316,7 @@ plot.verify_stockflow <- function(x,
       max_frames = control_options[["max_frames"]]
     )
     frame <- ~.frame
-  } else {
-    frame <- NULL
   }
-
-  # Whether to replace the subplot grid with a single condition selector
-  condition_control <- condition_display %in% c("slider", "dropdown")
-
-  # Check whether there are multiple time points
-  mode <- ifelse(length(unique(df[["time"]])) == 1, "markers", "lines")
-
-  # Plot
-  which <- "sims"
-  summary_df_highlight <- summary_df_nonhighlight <- data.frame()
-  q_low <- q_high <- NULL
-  central_tendency <- "none"
-
-  # Per-subplot theme is invariant across conditions; compute once.
-  subplot_theme <- plotly_theme(font_family = font_family, font_size = font_size)
 
   # One label per condition, shared by the subplot titles and the condition
   # controls so every display names a run the same way: by its parameter
@@ -3302,59 +3326,35 @@ plot.verify_stockflow <- function(x,
     make_verify_condition_labels(df, condition_nrs),
     as.character(condition_nrs)
   )
-  cond_label <- function(j) {
-    lab <- cond_labels[[as.character(j)]]
-    if (is.null(lab)) paste0("Condition ", j) else lab
-  }
 
-  if (condition_control) {
-    # Build one (non-subplot) plot per present condition, then merge into a
-    # single figure controlled by a slider or dropdown.
-    hl_by <- split_by_cond(df_highlight)
-    nhl_by <- split_by_cond(df_nonhighlight)
-
-    pl_list <- lapply(seq_along(condition_nrs), function(j_idx) {
-      j_name <- condition_nrs[j_idx]
-      plot_ensemble_helper(
-        subplot_label = "",
-        which = which,
-        create_subplots = FALSE,
-        summary_df_highlight = summary_df_highlight,
-        summary_df_nonhighlight = summary_df_nonhighlight,
-        df_highlight = get_cond(hl_by, j_name, df_highlight),
-        df_nonhighlight = get_cond(nhl_by, j_name, df_nonhighlight),
-        central_tendency = central_tendency,
-        lw = lw,
-        al = al,
-        q_low = q_low,
-        q_high = q_high,
-        mode = mode,
-        colors = colors,
-        show_legend = show_legend,
-        line_type = line_type,
-        dots = dots,
-        main = main,
-        xlab = xlab, ylab = ylab,
-        font_family = font_family,
-        font_size = font_size,
-        theme = subplot_theme,
-        frame = frame,
-        webgl = webgl
-      )
-    })
-
-    control_theme <- plotly_theme(
-      font_family = font_family, font_size = font_size, margin_t = 100
-    )
-
-    pl <- assemble_condition_control_plot(
-      pl_list,
-      condition_ids = condition_nrs,
-      type = condition_display,
-      labels = unname(cond_labels),
-      theme = control_theme,
-      main = main, xlab = xlab, ylab = ylab,
-      font_family = font_family, font_size = font_size,
+  pl <- plot_condition_panels(
+    # verify() draws individual simulations only; there is no summary
+    frames = list(
+      summary_df_highlight = data.frame(),
+      summary_df_nonhighlight = data.frame(),
+      df_highlight = df_highlight,
+      df_nonhighlight = df_nonhighlight
+    ),
+    ids = ids,
+    panel_args = list(
+      which = "sims",
+      central_tendency = "none",
+      lw = lw,
+      al = al,
+      q_low = NULL,
+      q_high = NULL,
+      # Markers instead of lines when there is a single time point
+      mode = ifelse(length(unique(df[["time"]])) == 1, "markers", "lines"),
+      colors = out[["colors"]],
+      line_type = line_type,
+      dots = dots,
+      frame = frame,
+      webgl = webgl
+    ),
+    condition_display = condition_display,
+    panel_label = if (label_subplots) function(id) cond_labels[[as.character(id)]],
+    control_args = list(
+      labels = unname(cond_labels[as.character(ids)]),
       max_labels = control_options[["max_labels"]],
       spacing = control_options[["spacing"]],
       format_label = format_label,
@@ -3362,138 +3362,16 @@ plot.verify_stockflow <- function(x,
       # (test 2)"); keep them off the slider rail ticks but show the
       # selected one in the slider title.
       tick_labels = FALSE
-    )
-  } else if (!create_subplots) {
-    j_idx <- 1
-    j_name <- condition_nrs[j_idx]
-    pl <- plot_ensemble_helper(
-      subplot_label = if (label_subplots) cond_label(j_name) else "",
-      which = which,
-      create_subplots = create_subplots,
-      summary_df_highlight = summary_df_highlight,
-      summary_df_nonhighlight = summary_df_nonhighlight,
-      df_highlight = df_highlight,
-      df_nonhighlight = df_nonhighlight,
-      central_tendency = central_tendency,
-      lw = lw,
-      al = al,
-      q_low = q_low,
-      q_high = q_high,
-      mode = mode,
-      colors = colors,
-      line_type = line_type,
-      show_legend = show_legend,
-      dots = dots,
-      main = main,
-      xlab = xlab, ylab = ylab,
-      font_family = font_family,
-      font_size = font_size,
-      theme = subplot_theme,
-      frame = frame,
-      webgl = webgl
-    )
-  } else {
-    # Pre-split the condition-filtered frames once (summary frames are empty for
-    # verify, so they are passed through directly).
-    hl_by <- split_by_cond(df_highlight)
-    nhl_by <- split_by_cond(df_nonhighlight)
+    ),
+    nrows = nrows, margin = margin, shareX = shareX, shareY = shareY,
+    show_legend = show_legend,
+    title = title, xlab = xlab, ylab = ylab,
+    font_family = font_family, font_size = font_size
+  )
 
-    # Create a list of plotly objects for each condition
-    pl_list <- list()
-    for (j_idx in seq_along(condition)) {
-      j_name <- condition[j_idx]
-
-      pl_list[[j_idx]] <- plot_ensemble_helper(
-        subplot_label = if (label_subplots) cond_label(j_name) else "",
-        which = which,
-        create_subplots = create_subplots,
-        summary_df_highlight = summary_df_highlight,
-        summary_df_nonhighlight = summary_df_nonhighlight,
-        df_highlight = get_cond(hl_by, j_name, df_highlight),
-        df_nonhighlight = get_cond(nhl_by, j_name, df_nonhighlight),
-        central_tendency = central_tendency,
-        lw = lw,
-        al = al,
-        q_low = q_low,
-        q_high = q_high,
-        mode = mode,
-        colors = colors,
-        # Only show legend if it's the last subplot
-        show_legend = ifelse(j_idx != length(condition), FALSE, show_legend),
-        line_type = line_type,
-        dots = dots,
-        main = main,
-        xlab = xlab, ylab = ylab,
-        font_family = font_family,
-        font_size = font_size,
-        theme = subplot_theme,
-        frame = frame,
-        webgl = webgl
-      )
-    }
-
-    theme <- plotly_theme(
-      font_family = font_family,
-      font_size = font_size,
-      margin_t = 100 # Extra space for title
-    )
-
-    pl <- plotly::subplot(pl_list,
-      nrows = nrows,
-      margin = margin,
-      shareX = shareX,
-      shareY = shareY,
-      titleY = FALSE,
-      titleX = FALSE
-    ) |>
-      plotly::layout(
-        title = list(text = main),
-        yaxis = list(title = list(text = ylab)),
-        font = theme$font,
-        margin = theme$margin,
-        legend = list(
-          orientation = "h",
-          x = 0.5,
-          y = -0.2,
-          xanchor = "center",
-          yanchor = "top"
-        )
-      )
-
-    if (nzchar(xlab)) {
-      pl <- pl |>
-        plotly::layout(
-          annotations = list(
-            list(
-              text = xlab,
-              font = list(
-                family = font_family
-                # size = font_size
-              ),
-              xref = "paper",
-              yref = "paper",
-              xanchor = "center", yanchor = "top",
-              x = 0.5, y = -.1,
-              showarrow = FALSE
-            )
-          )
-        )
-    }
-  }
-
-  # Add play button and time slider for the cumulative reveal animation.
-  if (animation == "time") {
-    n_frames <- length(unique(c(
-      df_highlight[[".frame"]], df_nonhighlight[[".frame"]]
-    )))
-    pl <- add_time_animation_controls(pl,
-      time_unit = if (is.null(time_unit)) "" else time_unit,
-      font_family = font_family,
-      font_size = font_size,
-      frame_ms = resolve_frame_ms(control_options, n_frames),
-      transition_ms = control_options[["transition_ms"]]
-    )
-  }
-
-  apply_webfont(set_plotly_export_format(pl), font_family)
+  finish_result_plot(pl, sfm, animation,
+    n_frames = count_frames(df_highlight, df_nonhighlight),
+    control_options = control_options,
+    font_family = font_family, font_size = font_size
+  )
 }

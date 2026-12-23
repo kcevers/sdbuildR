@@ -380,7 +380,7 @@ nonneg_stock_guards <- function(object, language) {
 
 #' Statements that make the equations see non-negative stocks as >= 0
 #'
-#' The guard in [nonneg_stock_guards()] lands a stock on zero up to rounding,
+#' The guard in `nonneg_stock_guards()` lands a stock on zero up to rounding,
 #' so the state can be -1e-17. Equations such as `sqrt(S)` must not see that
 #' (NaN in R, DomainError in Julia), so non-negative stocks are read as
 #' `max(S, 0)` at the top of the ODE function.
@@ -438,8 +438,22 @@ compile_run_ode <- function(
   save_intermediaries <- length(intermediaries[["names"]]) > 0
 
   if (language == "R") {
+    method <- object[["sim_settings"]][["method"]]
+    # deSolve evaluates the model again after the run to get the auxiliaries and
+    # flows, which gives new values for random numbers. With fixed steps,
+    # ode_fixed_step() saves those of the steps taken instead.
+    fixed_step <- !isTRUE(only_stocks) && method %in% c("euler", "rk2", "rk4")
     script <- fmt_script("run_ode", language,
-      method = r_solver_arg(object[["sim_settings"]][["method"]]),
+      ode_solver = if (fixed_step) "ode_fixed_step" else "deSolve::ode",
+      ode_comment = if (fixed_step) {
+        paste0(
+          ". ode_fixed_step() calls deSolve::ode() and saves the auxiliaries\n",
+          "# and flows of the steps taken, instead of evaluating them again."
+        )
+      } else {
+        ""
+      },
+      method = r_solver_arg(method),
       root_arg = nonneg_stocks[["root_arg"]],
       check_root = nonneg_stocks[["check_root"]]
     )
@@ -690,12 +704,24 @@ compile_ode <- function(object,
     }
 
 
+    # The model function keeps the values to save (see the saving callback)
+    keep_call_str <- ""
+    if (save_intermediaries) {
+      keep_call_str <- paste0(
+        "\n\n    # Keep the values to save\n    sdbuildR_keep_values!(",
+        P[["time_name"]], ", ", P[["state_name"]], ", (",
+        paste0(intermediaries[["values"]], collapse = ", "),
+        ifelse(length(intermediaries[["values"]]) == 1, ",", ""), "))"
+      )
+    }
+
     # Compile ODE
     script_ode <- fmt_script("ode", "Julia",
       unpack_state_str = unpack_state_str,
       unpack_pars_str = unpack_pars_str,
       dynamic_eqn_str = dynamic_eqn_str,
-      stock_change_str = stock_change_str
+      stock_change_str = stock_change_str,
+      keep_call_str = keep_call_str
       # nonneg_stocks
     )
 
@@ -741,7 +767,10 @@ compile_ode <- function(object,
       )
     }
 
-    script <- paste0(script_ode, "\n\n", script_callback)
+    script <- paste0(
+      if (save_intermediaries) fmt_script("keep_calls", "Julia") else "",
+      script_ode, "\n\n", script_callback
+    )
   }
 
   script

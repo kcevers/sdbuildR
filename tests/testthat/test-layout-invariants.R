@@ -73,8 +73,10 @@ test_that("incrementally built model compiles identically to a fresh rebuild", {
 
   script_incremental <- compile(sfm, filepath_sim = "sim.csv")$script
 
-  # Force a full rebuild by discarding the assemble cache
-  sfm_fresh <- invalidate_assemble(sfm, "all")
+  # Force a full rebuild: recompute the generated columns of the variables
+  # table from scratch, and forget the recently assembled models
+  sfm_fresh <- .prepare_model_for_assembly(sfm)
+  the_assembled[["models"]] <- NULL
   script_fresh <- compile(sfm_fresh, filepath_sim = "sim.csv")$script
 
   expect_identical(script_incremental, script_fresh)

@@ -387,9 +387,10 @@ check_stockflow <- function(object) {
 #'
 #' Checks the summary diagnostics for any errors and aborts with a message if any are found. Called before simulation and unit testing to ensure the model is in a valid state.
 #' @inheritParams update.stockflow
+#' @param call Environment of the user-facing function, for the error message.
 #' @returns Invisibly returns TRUE if no errors are found, otherwise aborts with a message.
 #' @noRd
-check_summary_diagnostics <- function(object) {
+check_summary_diagnostics <- function(object, call = rlang::caller_env()) {
   if (is.null(object[["assemble"]][["summary"]])) {
     object[["assemble"]][["summary"]] <- summary(object)
   }
@@ -402,7 +403,7 @@ check_summary_diagnostics <- function(object) {
     cli::cli_abort(c(
       "{cli::qty(n)}Model has {n} problem{?s}. Run {.fn summary} for details.",
       labels
-    ))
+    ), call = call)
   }
 
   invisible(TRUE)

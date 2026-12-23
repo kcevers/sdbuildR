@@ -380,43 +380,6 @@ replace_comments <- function(eqn) {
 }
 
 
-#' Clean equation and extract comments
-#'
-#' @inheritParams convert_equations_IM
-#'
-#' @returns List with cleaned eqn and extracted comments
-#' @noRd
-#'
-remove_comments <- function(eqn) {
-  if (grepl("#", eqn)) {
-    # Find indices of comments
-    comment_df <- get_range_comments(eqn)
-
-    # Get indices of comments
-    seq_idxs_range <- unlist(mapply(seq, comment_df[, "start"],
-      comment_df[, "end"],
-      SIMPLIFY = FALSE
-    ))
-
-    split_formula <- strsplit(eqn, "")[[1]]
-
-    # Get comments as documentation and remove comments from eqn
-    doc <- trimws(paste0(split_formula[seq_idxs_range], collapse = ""))
-    eqn <- trimws(paste0(split_formula[-seq_idxs_range], collapse = ""))
-
-    if (!nzchar(eqn)) {
-      eqn <- "0"
-    }
-  } else {
-    doc <- ""
-  }
-  return(list(
-    eqn = eqn,
-    doc = doc
-  ))
-}
-
-
 #' Translate Insight Maker colon operator to R
 #'
 #' @inheritParams convert_equations_IM

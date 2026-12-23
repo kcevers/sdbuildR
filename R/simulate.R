@@ -61,6 +61,8 @@ simulate.stockflow <- function(
     object <- do.call(sim_settings, c(list(object), varargs))
   }
 
+  # Generate the code, which also runs the diagnostics
+  object <- pre_assemble_components(object)
   check_summary_diagnostics(object)
 
   only_stocks <- object[["sim_settings"]][["only_stocks"]]
@@ -111,16 +113,82 @@ abort_simulation_failed <- function(sim, what = "Simulation",
   if (length(msg) > 12L) msg <- c(msg[1:12], "...")
   # Error text is not cli markup (e.g. Julia's `Vector{Float64}`)
   msg <- gsub("}", "}}", gsub("{", "{{", msg, fixed = TRUE), fixed = TRUE)
+  # The failed simulation is attached to the error as `sim`
+  hint <- if (nzchar(paste(sim[["script"]], collapse = ""))) {
+    c("i" = "To see the generated {language} code, run {.code cat(rlang::last_error()$sim$script)}.")
+  }
   cli::cli_abort(
     c(
       "{what} failed in {language}.",
       stats::setNames(msg, rep(" ", length(msg))),
-      "i" = "The generated script is in {.code rlang::last_error()$sim$script}."
+      hint
     ),
     class = "sdbuildR_simulation_error",
     sim = sim,
     call = call
   )
+}
+
+
+#' Describe an error from an R simulation, naming the equation that failed
+#'
+#' R reports the call that failed (e.g. `sqrt("a")`), not the model variable it
+#' belongs to. This finds the variables whose equation contains that call. If
+#' there are none, e.g. for an error inside deSolve, the message is unchanged.
+#'
+#' @param e Error condition.
+#' @param object Stock-and-flow model.
+#' @returns Error message: one string, starting with the failing equation if
+#'   one was found.
+#' @noRd
+describe_simulation_error <- function(e, object) {
+  msg <- conditionMessage(e)
+  call <- conditionCall(e)
+  vars <- object[["variables"]]
+  if (!is.call(call) || is.null(vars) || nrow(vars) == 0L) {
+    return(msg)
+  }
+  found <- vapply(vars[["eqn"]], function(eqn) {
+    exprs <- tryCatch(parse(text = eqn, keep.source = FALSE),
+      error = function(err) expression()
+    )
+    any(vapply(exprs, contains_call, logical(1), call = call))
+  }, logical(1), USE.NAMES = FALSE)
+  if (!any(found)) {
+    return(msg)
+  }
+  where <- paste0(
+    .type_label(vars[["type"]][found]), " `", vars[["name"]][found], "`",
+    collapse = " and "
+  )
+  paste0(
+    "In the equation of ", where, ", `",
+    paste(deparse(call, width.cutoff = 500L), collapse = " "), "` failed:\n", msg
+  )
+}
+
+
+#' Whether an expression contains a call
+#'
+#' @param expr Expression to search.
+#' @param call Call to find.
+#' @returns `TRUE` if `call` is `expr` or one of its sub-expressions.
+#' @noRd
+contains_call <- function(expr, call) {
+  if (identical(expr, call)) {
+    return(TRUE)
+  }
+  if (!is.call(expr)) {
+    return(FALSE)
+  }
+  parts <- as.list(expr)
+  for (i in seq_along(parts)) {
+    # Skip empty arguments, as in `x[, 1]`
+    if (!rlang::is_missing(parts[[i]]) && contains_call(parts[[i]], call)) {
+      return(TRUE)
+    }
+  }
+  FALSE
 }
 
 

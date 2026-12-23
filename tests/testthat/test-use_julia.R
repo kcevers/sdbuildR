@@ -141,19 +141,22 @@ test_that("install_julia_env() works", {
   # skip_if(interactive())
   skip_if_no_internet()
 
-  # Install into a temporary directory, never the user's real environment: this
-  # test removes the environment, and an interrupted or offline run would
-  # otherwise leave the user without one. Packages come from the shared Julia
-  # depot, so this mostly re-resolves rather than re-downloads.
-  tmp_env <- withr::local_tempdir("sdbuildR-julia-env-")
-  local_mocked_bindings(julia_env_dir = function() tmp_env)
+  # Install into a temporary folder, never the user's real environments: this
+  # test removes them, and an interrupted or offline run would otherwise leave
+  # the user without one. Packages come from the shared Julia depot, so this
+  # mostly re-resolves rather than re-downloads.
+  tmp_root <- withr::local_tempdir("sdbuildR-julia-root-")
+  local_mocked_bindings(julia_env_root = function() tmp_root)
   withr::defer({
     # The Julia session was pointed at the temporary environment; make the next
     # use_julia() start fresh against the real one.
-    try(JuliaConnectoR::stopJulia(), silent = TRUE)
-    .sdbuildR_env[["jl"]][["env_checked"]] <- FALSE
-    .sdbuildR_env[["jl"]][["initialized"]] <- FALSE
+    try(stop_julia_session(), silent = TRUE)
   })
+
+  # An environment for another Julia version is removed once this one is ready.
+  old_env <- file.path(tmp_root, "v1.0")
+  dir.create(old_env)
+  writeLines('julia_version = "1.0.5"', file.path(old_env, "Manifest.toml"))
 
   manifest_exists <- function() {
     file.exists(file.path(julia_env_dir(), "Manifest.toml"))
@@ -169,10 +172,16 @@ test_that("install_julia_env() works", {
       file.exists(julia_env_marker_file())
   }
 
-  # Test installation: environment, manifest, and provenance marker all created
-  expect_no_error(install_julia_env())
+  # Test installation: environment, manifest, and provenance marker all created, in
+  # the folder for the running Julia version
+  expect_message(install_julia_env(), "Removed the .*environment for Julia 1.0")
   expect_true(manifest_exists())
   expect_true(marker_exists())
+  expect_equal(
+    basename(julia_env_dir()),
+    paste0("v", julia_minor_version(julia_eval("string(VERSION)")))
+  )
+  expect_false(dir.exists(old_env))
 
   # Removal cleans up *all* created files (no leftovers in R_user_dir)
   expect_no_error(install_julia_env(remove = TRUE))
@@ -180,6 +189,7 @@ test_that("install_julia_env() works", {
   expect_false(marker_exists())
   expect_false(env_files_exist())
   expect_false(dir.exists(julia_env_dir()))
+  expect_false(dir.exists(tmp_root))
   expect_false(is_julia_env_setup(error = FALSE))
   expect_false(is_julia_env_setup(error = FALSE, force = TRUE))
 
@@ -201,7 +211,10 @@ test_that("jl_startup_opts() does not point Julia at a missing environment", {
   # at the missing directory is actively harmful: JuliaConnectoR's `import Tables` would
   # make Julia install Tables into it, recreating an environment that was just removed.
   withr::with_envvar(c(JULIACONNECTOR_JULIAOPTS = ""), {
-    local_mocked_bindings(julia_env_dir = function() file.path(tempdir(), "no-such-env"))
+    local_mocked_bindings(
+      julia_env_root = function() file.path(tempdir(), "no-such-root"),
+      julia_env_dir = function() file.path(tempdir(), "no-such-env")
+    )
     opts <- jl_startup_opts()
     expect_false(grepl("--project=", opts, fixed = TRUE))
     expect_match(opts, "--startup-file=no", fixed = TRUE)
@@ -298,6 +311,7 @@ test_that("install_julia_env() fails gracefully when the download fails", {
   on.exit(unlink(tmp_env, recursive = TRUE, force = TRUE), add = TRUE)
 
   local_mocked_bindings(
+    julia_env_root = function() file.path(tempdir(), "sdbuildR-graceful-root"),
     julia_env_dir = function() tmp_env,
     has_internet = function() FALSE,
     julia_eval = function(string, ...) {
@@ -356,4 +370,219 @@ test_that("julia_env_missing_deps() spots an incomplete environment", {
   # No Manifest at all is handled by the separate "not set up" check, not this one.
   unlink(manifest)
   expect_equal(julia_env_missing_deps(), character())
+})
+
+
+test_that("environments are kept per Julia minor version", {
+  expect_equal(julia_minor_version("1.13.5"), "1.13")
+  expect_equal(julia_minor_version("1.10.12"), "1.10")
+  expect_true(is.na(julia_minor_version(NA_character_)))
+  expect_true(is.na(julia_minor_version("not a version")))
+
+  expect_equal(julia_env_folder_name("1.13.5"), "v1.13")
+  expect_equal(julia_env_folder_name(NA_character_), "unknown")
+
+  root <- withr::local_tempdir()
+  local_mocked_bindings(
+    julia_env_root = function() root,
+    julia_version = function() "1.13.5"
+  )
+  expect_equal(julia_env_dir(), file.path(root, "v1.13"))
+  expect_true(julia_env_in_root(julia_env_dir()))
+  expect_false(julia_env_in_root(file.path(tempdir(), "elsewhere")))
+})
+
+test_that("julia_version() asks Julia once and is reset when Julia stops", {
+  # This test changes sdbuildR's record of the Julia session; stopping Julia afterwards
+  # leaves a clean state, with the real version found again at the next start.
+  withr::defer(stop_julia_session())
+  probes <- 0
+  local_mocked_bindings(probe_julia_version = function() {
+    probes <<- probes + 1
+    "1.13.5"
+  })
+
+  stop_julia_session()
+  expect_equal(julia_version(), "1.13.5")
+  expect_equal(julia_version(), "1.13.5")
+  expect_equal(probes, 1)
+
+  # Stopping Julia forgets the version: the next session may run another one.
+  stop_julia_session()
+  expect_null(.sdbuildR_env[["jl"]][["version"]])
+  expect_false(.sdbuildR_env[["jl"]][["env_checked"]])
+  expect_equal(julia_version(), "1.13.5")
+  expect_equal(probes, 2)
+})
+
+test_that("probe_julia_version() returns NA when Julia cannot be run", {
+  local_mocked_bindings(julia_executable = function() "no-such-julia-executable")
+  expect_true(is.na(probe_julia_version()))
+})
+
+test_that("remove_unused_julia_envs() removes environments for other Julia versions", {
+  make_root <- function() {
+    root <- withr::local_tempdir(.local_envir = parent.frame())
+    for (v in c("v1.11", "v1.12", "v1.13")) {
+      dir.create(file.path(root, v))
+      writeLines("", file.path(root, v, "Manifest.toml"))
+    }
+    # Left over from the layout before environments were kept per Julia version
+    writeLines("", file.path(root, "Manifest.toml"))
+    root
+  }
+  ls_root <- function() list.files(root, all.files = TRUE, no.. = TRUE)
+
+  root <- make_root()
+  local_mocked_bindings(julia_env_root = function() root)
+  withr::local_envvar(SDBUILDR_KEEP_JULIA_ENVS = NA)
+  expect_message(
+    removed <- remove_unused_julia_envs(keep = file.path(root, "v1.13")),
+    "for Julia 1.11 and 1.12"
+  )
+  expect_equal(removed, c("1.11", "1.12"))
+  expect_equal(ls_root(), "v1.13")
+  expect_equal(julia_env_versions(), "1.13")
+
+  # Kept on request, except the old layout's files, which nothing reads.
+  root <- make_root()
+  withr::local_envvar(SDBUILDR_KEEP_JULIA_ENVS = "true")
+  expect_equal(remove_unused_julia_envs(keep = file.path(root, "v1.13"), quiet = TRUE), character())
+  expect_setequal(ls_root(), c("v1.11", "v1.12", "v1.13"))
+
+  # Nothing is removed when the environment in use lives elsewhere, as in the tests.
+  withr::local_envvar(SDBUILDR_KEEP_JULIA_ENVS = NA)
+  outside <- withr::local_tempdir()
+  expect_equal(remove_unused_julia_envs(keep = outside, quiet = TRUE), character())
+  expect_setequal(ls_root(), c("v1.11", "v1.12", "v1.13"))
+})
+
+test_that("an environment in the old layout is moved into its version folder", {
+  root <- withr::local_tempdir()
+  local_mocked_bindings(julia_env_root = function() root)
+
+  writeLines("[deps]", file.path(root, "Project.toml"))
+  writeLines('julia_version = "1.12.7"', file.path(root, "Manifest.toml"))
+  writeLines("sdbuildR_version: 2.2.3", file.path(root, "env_meta.dcf"))
+
+  expect_true(migrate_legacy_julia_env())
+  expect_equal(list.files(root), "v1.12")
+  expect_setequal(
+    list.files(file.path(root, "v1.12")),
+    c("Project.toml", "Manifest.toml", "env_meta.dcf")
+  )
+
+  # Nothing left to move
+  expect_false(migrate_legacy_julia_env())
+
+  # An environment that already exists for that version is never overwritten.
+  writeLines('julia_version = "1.12.1"', file.path(root, "Manifest.toml"))
+  expect_false(migrate_legacy_julia_env())
+  expect_equal(
+    readLines(file.path(root, "v1.12", "Manifest.toml")),
+    'julia_version = "1.12.7"'
+  )
+})
+
+test_that("install_julia_env(remove = TRUE) removes all versions, and only sdbuildR's", {
+  root <- file.path(withr::local_tempdir(), "julia")
+  for (v in c("v1.12", "v1.13")) {
+    dir.create(file.path(root, v), recursive = TRUE)
+    writeLines("", file.path(root, v, "Manifest.toml"))
+  }
+  local_mocked_bindings(
+    julia_env_root = function() root,
+    julia_version = function() "1.13.5"
+  )
+
+  expect_message(install_julia_env(remove = TRUE), "removed")
+  expect_false(dir.exists(root))
+
+  # When the environment is redirected outside the folder (as the tests do), only it
+  # is removed.
+  dir.create(file.path(root, "v1.12"), recursive = TRUE)
+  writeLines("", file.path(root, "v1.12", "Manifest.toml"))
+  elsewhere <- withr::local_tempdir()
+  writeLines("", file.path(elsewhere, "Manifest.toml"))
+  local_mocked_bindings(julia_env_dir = function() elsewhere)
+
+  expect_message(install_julia_env(remove = TRUE), "removed")
+  expect_false(dir.exists(elsewhere))
+  expect_true(file.exists(file.path(root, "v1.12", "Manifest.toml")))
+})
+
+test_that("offer_julia_env_install() only installs when an interactive user agrees", {
+  root <- withr::local_tempdir()
+  installs <- 0
+  asked <- 0
+  answer <- NA
+  local_mocked_bindings(
+    julia_env_root = function() root,
+    julia_version = function() "1.13.5",
+    install_julia_env = function(...) installs <<- installs + 1,
+    ask_yes_no = function(msg) {
+      asked <<- asked + 1
+      answer
+    }
+  )
+
+  # Not interactive (scripts, knitting, tests): don't even ask.
+  withr::local_options(rlang_interactive = FALSE)
+  expect_false(offer_julia_env_install())
+  expect_equal(asked, 0)
+
+  withr::local_options(rlang_interactive = TRUE)
+  for (a in list(NA, FALSE)) {
+    answer <- a
+    expect_message(expect_false(offer_julia_env_install()), "Julia 1.13 has not been set up yet")
+  }
+  expect_equal(asked, 2)
+  expect_equal(installs, 0)
+
+  answer <- TRUE
+  expect_message(expect_true(offer_julia_env_install()), "Julia 1.13")
+  expect_equal(installs, 1)
+
+  # An existing environment that fails the checks is called out of date.
+  dir.create(file.path(root, "v1.13"))
+  writeLines("", file.path(root, "v1.13", "Manifest.toml"))
+  answer <- FALSE
+  expect_message(offer_julia_env_install(), "out of date")
+})
+
+test_that("use_julia() offers to set up a missing environment, or stops with instructions", {
+  # use_julia() records the session as started; reset that afterwards.
+  withr::defer(stop_julia_session())
+  root <- withr::local_tempdir()
+  env_ready <- FALSE
+  initialised <- FALSE
+  installs <- 0
+  local_mocked_bindings(
+    julia_env_root = function() root,
+    julia_version = function() "1.13.5",
+    is_julia_init = function() initialised,
+    is_julia_env_setup = function(force = FALSE, error = TRUE) {
+      if (!env_ready && error) {
+        cli::cli_abort("The Julia environment for sdbuildR has not been set up for Julia 1.13.")
+      }
+      env_ready
+    },
+    install_julia_env = function(...) {
+      installs <<- installs + 1
+      env_ready <<- TRUE
+    },
+    run_init_julia_env = function(...) initialised <<- TRUE,
+    ask_yes_no = function(msg) TRUE
+  )
+
+  # Not interactive: an error that says what to do, and nothing is installed.
+  withr::local_options(rlang_interactive = FALSE)
+  expect_error(use_julia(quiet = TRUE), "has not been set up for Julia 1.13")
+  expect_equal(installs, 0)
+
+  # Interactive, and the user agrees: set up, then started.
+  withr::local_options(rlang_interactive = TRUE)
+  expect_message(use_julia(quiet = TRUE), "has not been set up yet")
+  expect_equal(installs, 1)
+  expect_true(initialised)
 })

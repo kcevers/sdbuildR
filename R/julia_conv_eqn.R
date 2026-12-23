@@ -39,7 +39,8 @@ convert_equations_julia_wrapper <- function(object) {
 
   # # Add accumulated auxiliary and graphical function variables to the model
   if (nrow(accumulated_add_vars)) {
-    # Some Insight Maker columns may be missing, e.g., eqn_insightmaker
+    # The model may carry extra columns the new variables lack (e.g. temporary
+    # columns of an import in progress); fill them with NA
     missing_cols <- setdiff(colnames(object[["variables"]]), colnames(accumulated_add_vars))
     for (col in missing_cols) {
       accumulated_add_vars[[col]] <- NA

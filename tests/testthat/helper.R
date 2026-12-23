@@ -202,6 +202,17 @@ skip_if_julia_not_ready <- function() {
 local_future_multisession_or_skip <- function(workers = 2L) {
   testthat::skip_on_cran()
 
+  # Workers are new R sessions that load sdbuildR from the library. After
+  # devtools::load_all() that is another copy than the one under test: the
+  # workers would run its code, and its .onLoad() may set up a Julia
+  # environment. R CMD check tests the installed copy, so these tests run there.
+  installed <- find.package("sdbuildR", lib.loc = .libPaths(), quiet = TRUE)
+  loaded <- getNamespaceInfo("sdbuildR", "path")
+  if (length(installed) == 0L ||
+    !identical(normalizePath(installed[[1]]), normalizePath(loaded))) {
+    testthat::skip("future workers would load the installed sdbuildR, not the code under test")
+  }
+
   tryCatch(
     {
       future::plan(future::multisession, workers = workers)

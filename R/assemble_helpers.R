@@ -264,6 +264,16 @@ prep_stock_change <- function(object, modified_names = NULL) {
     } else {
       process_stock_indices <- modified_stock_indices
     }
+
+    # Stocks that list a modified variable as inflow or outflow: it may have
+    # moved to another stock, lost its stock, or stopped being a flow
+    listed <- vapply(seq_len(nrow(object[["variables"]])), function(i) {
+      any(c(
+        object[["variables"]][["inflow"]][[i]],
+        object[["variables"]][["outflow"]][[i]]
+      ) %in% modified_names)
+    }, logical(1))
+    process_stock_indices <- unique(c(process_stock_indices, which(stock_idx & listed)))
   }
 
   # Populate inflows and outflows for each stock
@@ -642,14 +652,17 @@ gather_stock_changes <- function(object, assign_op, language) {
 }
 
 
-#' Pre-assemble script components for later use/modification
+#' Assemble the parts of the script that do not depend on the run
 #'
-#' Populates object$assemble with all script components so they can be
-#' inspected and modified before simulation. This allows users to change
-#' things like stop time, dt, etc. without recompiling from scratch.
+#' Fills `object$assemble` (equation order, times, functions, static
+#' equations, the Julia ODE and the diagnostics) and the generated columns of
+#' `object$variables`. `update()` and `sim_settings()` do not call this: the
+#' code is generated when the model is run or exported, by `simulate()`,
+#' `ensemble()`, `verify()`, `compile()` and `export_model()`.
 #'
-#' Called by compile() and compile_ensemble() to ensure the base cache is
-#' populated before runtime-specific script generation begins.
+#' Returns at once if `object` was assembled for its current inputs (e.g.
+#' `sim$object`), and reuses the result if a model with the same inputs was
+#' assembled recently (e.g. by an earlier `simulate()` of the same model).
 #'
 #' @param object A stock-and-flow model object of class [`stockflow`][stockflow]
 #'
@@ -668,12 +681,22 @@ pre_assemble_components <- function(object) {
 
   # Content-hash short-circuit. input_hash is set only at the END of a
   # successful assembly, so a match here means the base cache is already built
-  # for these exact inputs -> return immediately. This makes a repeated
-  # compile()/simulate() with no intervening edits essentially free.
+  # for these exact inputs -> return immediately.
   current_hash <- compute_model_hash(object)
   if (!is.null(object[["assemble"]][["input_hash"]]) &&
     identical(object[["assemble"]][["input_hash"]], current_hash) &&
     identical(object[["assemble"]][["language"]], language)) {
+    return(object)
+  }
+
+  # A model with the same inputs was assembled recently
+  key <- assembly_key(object)
+  kept <- the_assembled[["models"]][[key]]
+  if (!is.null(kept)) {
+    # The unit test dependencies cached by unit_test() belong to this object
+    kept[["assemble"]]["unit_tests"] <- list(object[["assemble"]][["unit_tests"]])
+    object[["variables"]] <- kept[["variables"]]
+    object[["assemble"]] <- kept[["assemble"]]
     return(object)
   }
 
@@ -688,7 +711,9 @@ pre_assemble_components <- function(object) {
   object[["assemble"]]["input_hash"] <- list(NULL) # cleared until assembly completes
 
   # --- Ordering --------------------------------------------------------------
-  object[["assemble"]][["ordering"]] <- order_equations(object)
+  # Without warnings: circular equations are errors in the diagnostics, which
+  # simulate(), ensemble(), verify() and export_model() check right after.
+  object[["assemble"]][["ordering"]] <- order_equations(object, print_msg = FALSE)
 
   # --- Compile times ---------------------------------------------------------
   object[["assemble"]][["times"]] <- compile_times(object, language = language)
@@ -735,24 +760,50 @@ pre_assemble_components <- function(object) {
   # short-circuit on the next call with no edits).
   object[["assemble"]][["input_hash"]] <- current_hash
 
+  remember_assembled(key, object)
   object
 }
 
 
-#' Eagerly pre-assemble unless codegen is deferred
+# Models assembled recently, by assembly_key(). simulate() cannot hand the code
+# it generated back to the caller's model, so without these, simulating an
+# unchanged model again would generate the code again. The environment is
+# created anew whenever the package is loaded, so results from before a change
+# to the code generators are never reused.
+the_assembled <- new.env(parent = emptyenv())
+
+
+#' Hash of everything that assembly reads
 #'
-#' Mutators (`update()`, `sim_settings()`) call this so the assembly cache is
-#' ready immediately. Because the cache is now hash-gated, the codegen can be
-#' safely deferred to the next codegen consumer (`compile()`/`simulate()`):
-#' set `SDBUILDR_DEFER_CODEGEN=true` to skip the eager pass and only assemble
-#' on demand. The default preserves the original eager behaviour.
+#' Assembly reads the variables table, the settings that change the generated
+#' code, and the unit tests (for the diagnostics). The other settings (`seed`,
+#' `vars`, `only_stocks`, ...) are applied after assembly, and `meta` is not
+#' read. Everything else is hashed, so a field added to the model later changes
+#' the key unless it is excluded here.
 #'
 #' @inheritParams update.stockflow
-#' @returns The model, with components pre-assembled unless deferral is enabled.
+#' @returns A scalar hash string.
 #' @noRd
-maybe_pre_assemble <- function(object) {
-  if (identical(tolower(Sys.getenv("SDBUILDR_DEFER_CODEGEN", unset = "false")), "true")) {
-    return(object)
-  }
-  pre_assemble_components(object)
+assembly_key <- function(object) {
+  settings <- object[["sim_settings"]]
+  object[["sim_settings"]] <- settings[intersect(codegen_sim_setting_names(), names(settings))]
+  object[["assemble"]] <- NULL
+  object[["meta"]] <- NULL
+  rlang::hash(object)
+}
+
+
+#' Keep an assembled model for pre_assemble_components() to reuse
+#'
+#' @param key Hash from assembly_key().
+#' @param object The assembled model.
+#' @param keep Number of models to keep; the oldest are dropped.
+#' @noRd
+remember_assembled <- function(key, object, keep = 10L) {
+  models <- the_assembled[["models"]] %||% list()
+  models[[key]] <- list(
+    variables = object[["variables"]],
+    assemble = object[["assemble"]]
+  )
+  the_assembled[["models"]] <- utils::tail(models, keep)
 }

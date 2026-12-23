@@ -256,6 +256,7 @@ ensemble_r <- function(object, n, save_sims, conditions, cross,
     return(new_ensemble_stockflow(
       success = FALSE,
       error_message = err_msg,
+      script = scripts[[1]],
       object = object
     ))
   }
@@ -263,9 +264,13 @@ ensemble_r <- function(object, n, save_sims, conditions, cross,
   # Check for any failed simulations
   failed <- vapply(sim_results, function(x) !x[["success"]], logical(1))
   if (all(failed)) {
+    first <- sim_results[[1]]
     return(new_ensemble_stockflow(
       success = FALSE,
-      error_message = sim_results[[1]][["error_message"]],
+      error_message = describe_simulation_error(
+        simpleError(first[["error_message"]], first[["error_call"]]), object
+      ),
+      script = scripts[[first[["condition"]]]],
       object = object
     ))
   }
@@ -295,7 +300,8 @@ ensemble_r <- function(object, n, save_sims, conditions, cross,
     vars = vars,
     summary_stats = summary_stats, quantiles = quantiles, cross = cross,
     cond_matrix = cond_matrix, object = object,
-    duration = end_t - start_t
+    duration = end_t - start_t,
+    script = unlist(scripts, use.names = FALSE)
   )
 }
 
@@ -329,6 +335,7 @@ eval_sim_script_r <- function(parsed_expr, condition, sim) {
       list(
         success = FALSE,
         error_message = e[["message"]],
+        error_call = conditionCall(e),
         condition = condition, sim = sim
       )
     }
@@ -349,6 +356,7 @@ eval_sim_script_r <- function(parsed_expr, condition, sim) {
 #' @param cond_matrix Data frame of conditions or NULL
 #' @param object Stock-and-flow model
 #' @param duration Time elapsed
+#' @param script Generated R code: one script per condition.
 #'
 #' @returns Object of class [`ensemble_stockflow`][ensemble()]
 #' @noRd
@@ -356,7 +364,8 @@ assemble_ensemble_results_r <- function(good_results, n, n_conditions,
                                         total_sims, save_sims,
                                         only_stocks, vars = NULL,
                                         summary_stats, quantiles, cross,
-                                        cond_matrix, object, duration) {
+                                        cond_matrix, object, duration,
+                                        script = NULL) {
   # Build individual simulation data frames
   all_dfs <- vector("list", length(good_results))
   all_init <- vector("list", length(good_results))
@@ -457,7 +466,7 @@ assemble_ensemble_results_r <- function(good_results, n, n_conditions,
     conditions = cond_matrix,
     init = init_out,
     constants = constants_out,
-    script = NULL,
+    script = script,
     duration = duration,
     cross = cross,
     quantiles = quantiles,

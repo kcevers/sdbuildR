@@ -12,15 +12,18 @@ test_that("assemble cache keeps canonical structure after invalidation", {
 })
 
 
-test_that("R script components are pre-cached in sfm after sim_settings", {
+test_that("pre_assemble_components() caches all R script components", {
   sfm <- stockflow("sir") |>
     sim_settings(language = "R", start = 0, stop = 10, dt = 0.1)
+
+  # Editing does not generate code
+  expect_null(sfm$assemble$language)
+  sfm <- pre_assemble_components(sfm)
 
   # Check that all standard fields exist
   expect_equal(length(sfm$assemble), length(empty_assemble()))
   expect_setequal(names(sfm$assemble), names(empty_assemble()))
 
-  # Check that components are already cached in sfm BEFORE simulate
   expect_true(!is.null(sfm$assemble$language))
   expect_equal(sfm$assemble$language, "R")
 
@@ -61,15 +64,15 @@ test_that("R script components persist through simulation", {
 })
 
 
-test_that("R funcs are pre-cached in assemble", {
+test_that("R funcs are cached in assemble", {
   sfm <- stockflow() |>
     update("S", "stock", eqn = 100) |>
     update("I", "stock", eqn = 1) |>
     update("contact_rate", "constant", eqn = 0.5) |>
     custom_func(name = "infection_rate", eqn = "contact_rate * S * I") |>
-    sim_settings(language = "R", start = 0, stop = 10, dt = 0.1)
+    sim_settings(language = "R", start = 0, stop = 10, dt = 0.1) |>
+    pre_assemble_components()
 
-  # Check that funcs are cached BEFORE simulate
   expect_true(nzchar(sfm$assemble$funcs))
   expect_true(grepl("infection_rate", sfm$assemble$funcs, fixed = TRUE))
 
@@ -80,11 +83,12 @@ test_that("R funcs are pre-cached in assemble", {
 
 # Julia Script Assembly Tests ---------------------------------------------------
 
-test_that("Julia script components are pre-cached after sim_settings", {
+test_that("pre_assemble_components() caches all Julia script components", {
   skip_if_julia_not_ready()
 
   sfm <- stockflow("sir") |>
-    sim_settings(language = "Julia", start = 0, stop = 10, dt = 0.1)
+    sim_settings(language = "Julia", start = 0, stop = 10, dt = 0.1) |>
+    pre_assemble_components()
 
   expect_true(!is.null(sfm$assemble$language))
   expect_equal(sfm$assemble$language, "Julia")
@@ -129,10 +133,12 @@ test_that("Julia and R have identical assemble structure fields", {
   skip_if_julia_not_ready()
 
   sfm_r <- stockflow("sir") |>
-    sim_settings(language = "R", start = 0, stop = 10, dt = 0.1)
+    sim_settings(language = "R", start = 0, stop = 10, dt = 0.1) |>
+    pre_assemble_components()
 
   sfm_julia <- stockflow("sir") |>
-    sim_settings(language = "Julia", start = 0, stop = 10, dt = 0.1)
+    sim_settings(language = "Julia", start = 0, stop = 10, dt = 0.1) |>
+    pre_assemble_components()
 
   # Both should have identical field names
   expect_equal(sort(names(sfm_r$assemble)), sort(names(sfm_julia$assemble)))
@@ -165,11 +171,14 @@ test_that("cache invalidates when sim_settings parameters change", {
     update(name = "births", type = "flow", eqn = "0.1 * S", to = "S")
 
   # Initial sim_settings
-  sfm1 <- sim_settings(sfm, language = "R", start = 0, stop = 10, dt = 0.1)
+  sfm1 <- sim_settings(sfm, language = "R", start = 0, stop = 10, dt = 0.1) |>
+    pre_assemble_components()
   cache1 <- sfm1$assemble
 
   # Change dt
   sfm2 <- sim_settings(sfm1, dt = 0.01)
+  expect_null(sfm2$assemble$input_hash)
+  sfm2 <- pre_assemble_components(sfm2)
   cache2 <- sfm2$assemble
 
   # Cache should be regenerated (dt affects time sequence)

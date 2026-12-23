@@ -50,6 +50,60 @@ test_that("a failed simulation is an error carrying the original message", {
   expect_match(conditionMessage(err), "non-numeric argument")
   expect_false(err$sim$success)
   expect_true(nzchar(err$sim$script))
+  # The message names the equation that failed
+  expect_match(conditionMessage(err), "In the equation of flow `out`, `sqrt(\"a\")` failed", fixed = TRUE)
+})
+
+test_that("a failed R ensemble names the equation and carries the script", {
+  bad <- stockflow() |>
+    stock(X, eqn = 1) |>
+    flow(out, eqn = "sqrt('a')", from = X)
+  err <- expect_error(ensemble(bad, n = 2, quiet = TRUE), class = "sdbuildR_simulation_error")
+  expect_match(conditionMessage(err), "In the equation of flow `out`, `sqrt(\"a\")` failed", fixed = TRUE)
+  # The hint to see the script only appears when there is a script
+  expect_true(nzchar(err$sim$script))
+  expect_match(conditionMessage(err), "rlang::last_error()$sim$script", fixed = TRUE)
+})
+
+test_that("a successful R ensemble keeps the script of each condition", {
+  model <- stockflow() |>
+    stock(X, eqn = 1) |>
+    constant(k, eqn = 0.1) |>
+    flow(out, eqn = "k * X", from = X) |>
+    sim_settings(stop = 1, dt = 0.1)
+
+  ens <- ensemble(model, n = 2, quiet = TRUE)
+  expect_type(ens$script, "character")
+  expect_length(ens$script, 1)
+  expect_true(nzchar(ens$script))
+
+  ens2 <- ensemble(model, n = 2, conditions = list(k = c(0.1, 0.2)), quiet = TRUE)
+  expect_length(ens2$script, 2)
+  expect_false(identical(ens2$script[1], ens2$script[2]))
+})
+
+test_that("a failing call is traced to the equations that contain it", {
+  model <- stockflow() |>
+    stock(X, eqn = 1) |>
+    aux(a, eqn = "2 * sqrt('a') + m[, 1]") |>
+    flow(out, eqn = "X", from = X)
+  e <- simpleError("boom", call = quote(sqrt("a")))
+  expect_equal(
+    describe_simulation_error(e, model),
+    "In the equation of auxiliary `a`, `sqrt(\"a\")` failed:\nboom"
+  )
+  # Errors outside the equations keep their message
+  expect_equal(describe_simulation_error(simpleError("boom"), model), "boom")
+  e2 <- simpleError("boom", call = quote(log("b")))
+  expect_equal(describe_simulation_error(e2, model), "boom")
+})
+
+test_that("model problems are reported as errors of the function the user called", {
+  bad <- stockflow() |>
+    stock(X, eqn = 1) |>
+    flow(out, eqn = X * undefined_thing, from = X)
+  err <- expect_error(simulate(bad, quiet = TRUE), "Model has 1 problem")
+  expect_equal(rlang::call_name(err$call), "simulate")
 })
 
 test_that("verify() reports a failed simulation as a failed test", {
@@ -130,4 +184,96 @@ test_that("the deSolve export runs without sdbuildR, including helper functions"
   env <- new.env(parent = globalenv())
   eval(parse(text = code), envir = env)
   expect_true(is.data.frame(env$df))
+})
+
+noise_model <- function() {
+  stockflow() |>
+    sim_settings(stop = 1, dt = 0.1, only_stocks = FALSE, seed = 1) |>
+    stock(X, eqn = 0) |>
+    aux(shock, eqn = rnorm(1)) |>
+    flow(noise, eqn = shock, to = X)
+}
+
+test_that("saved random flows are the ones that moved the stocks (R, Euler)", {
+  # deSolve evaluates the model again after the run to get the auxiliaries and
+  # flows, which drew new random numbers: the saved flows did not add up to
+  # the stock.
+  w <- as.data.frame(simulate(noise_model(), quiet = TRUE), direction = "wide")
+  expect_equal(w$X, c(0, cumsum(utils::head(w$noise, -1) * 0.1)), tolerance = 1e-12)
+  expect_equal(w$shock, w$noise)
+})
+
+test_that("saved random flows are the ones that moved the stocks (Julia)", {
+  skip_if_julia_not_ready()
+  # The saving callback computed the flows again, drawing new random numbers
+  sfm <- sim_settings(noise_model(), language = "Julia")
+  w <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")
+  expect_equal(w$X, c(0, cumsum(utils::head(w$noise, -1) * 0.1)), tolerance = 1e-12)
+  expect_equal(w$shock, w$noise)
+
+  # Those draws also changed the stocks, so with a seed the stocks depended on
+  # whether flows were saved
+  w_stocks <- as.data.frame(
+    simulate(sim_settings(sfm, only_stocks = TRUE), quiet = TRUE),
+    direction = "wide"
+  )
+  expect_identical(w_stocks$X, w$X)
+
+  # Each ensemble run keeps its own values
+  ens <- ensemble(sfm, n = 3, save_sims = TRUE, quiet = TRUE)
+  for (i in 1:3) {
+    w_i <- as.data.frame(ens, which = "sims", sim = i, direction = "wide")
+    expect_equal(w_i$X, c(0, cumsum(utils::head(w_i$noise, -1) * 0.1)), tolerance = 1e-12)
+  }
+
+  # Deterministic flows are the model's values at the saved state, also with
+  # several calls per step
+  det <- stockflow() |>
+    sim_settings(stop = 3, dt = 0.1, only_stocks = FALSE, method = "RK4()", language = "Julia") |>
+    stock(X, eqn = 1) |>
+    flow(inflow, eqn = sin(t) + 0.2, to = X) |>
+    flow(outflow, eqn = 0.5 * X, from = X)
+  w_det <- as.data.frame(simulate(det, quiet = TRUE), direction = "wide")
+  expect_equal(w_det$outflow, 0.5 * w_det$X, tolerance = 1e-12)
+  expect_equal(w_det$inflow, sin(w_det$time) + 0.2, tolerance = 1e-12)
+})
+
+test_that("ode_fixed_step() gives deSolve's results for deterministic models", {
+  f <- function(t, y, p) {
+    with(as.list(c(y, p)), {
+      inflow <- r * X * (1 - X / K) + sin(t)
+      out <- 0.1 * Y
+      list(c(inflow - out, out), c(inflow = inflow, out = out))
+    })
+  }
+  y <- c(X = 1, Y = 0.5)
+  p <- c(r = 0.8, K = 10)
+  times <- seq(0, 5, by = 0.1)
+  values <- function(m) matrix(as.vector(m), nrow = nrow(m))
+  # rk45dp7 steps past the saved times, so every row gets a fresh call there
+  methods <- list("euler", deSolve::rkMethod("rk2"), "rk4", deSolve::rkMethod("rk45dp7"))
+  for (method in methods) {
+    expected <- deSolve::ode(y, times, f, p, method = method)
+    out <- ode_fixed_step(f, y, times, p, method = method)
+    expect_identical(colnames(out), colnames(expected))
+    expect_identical(values(out), values(expected))
+  }
+})
+
+test_that("the deSolve export saves the flows of the steps taken, without sdbuildR", {
+  skip_on_cran()
+  skip_if_not_installed("callr")
+  sfm <- noise_model()
+  code <- export_model(sfm, format = "deSolve")
+  expect_match(code, "`ode_fixed_step` <- function", fixed = TRUE)
+  df <- callr::r(function(code) {
+    env <- new.env()
+    eval(parse(text = code), envir = env)
+    env[["df"]]
+  }, args = list(code = code), user_profile = FALSE)
+  expect_equal(df$X, c(0, cumsum(utils::head(df$noise, -1) * 0.1)), tolerance = 1e-12)
+  # The same values as simulate()
+  sim <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")
+  expect_equal(df$X, sim$X)
+  expect_equal(df$noise, sim$noise)
 })

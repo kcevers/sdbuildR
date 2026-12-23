@@ -216,13 +216,11 @@ test_that("simulate() with Julia vars overrides only_stocks", {
 test_that("simulate() with Julia saves intermediaries with integer start and fractional dt", {
   skip_if_julia_not_ready()
 
-  sfm <- withr::with_envvar(new = c(SDBUILDR_DEFER_CODEGEN = "true"), {
-    stockflow() |>
-      sim_settings(language = "Julia", start = 0, stop = 0.02, dt = 0.01) |>
-      update("k", type = "constant", eqn = "0.1") |>
-      update("s", type = "stock", eqn = "1") |>
-      update("f", type = "flow", eqn = "k * s * (1.0 + exp(-s))", from = "s")
-  })
+  sfm <- stockflow() |>
+    sim_settings(language = "Julia", start = 0, stop = 0.02, dt = 0.01) |>
+    update("k", type = "constant", eqn = "0.1") |>
+    update("s", type = "stock", eqn = "1") |>
+    update("f", type = "flow", eqn = "k * s * (1.0 + exp(-s))", from = "s")
 
   sim <- simulate(sfm, only_stocks = FALSE)
 

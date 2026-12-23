@@ -74,17 +74,41 @@ end
     %(dynamic_eqn_str)s
 
     # Collect inflows and outflows for each stock
-    %(stock_change_str)s
+    %(stock_change_str)s%(keep_call_str)s
 
     nothing
     end
     ",
-    callback_julia = "\n\n# Define callback function\nfunction %(callback_func_name)s(%(state_name)s, %(time_name)s, integrator)\n\n\t# Unpack state variables\n\t%(unpack_state_str)s%(unpack_pars_integrator_str)s\n\n\t# Update auxiliaries\n\t%(dynamic_eqn_str)s\n\n\t# Return intermediary values and remove functions\n\treturn filter(x -> !is_function_or_interp(x), (%(intermediary_values)s))\n\n\nend\n\n# Callback setup\n%(callback_setup)s",
+    callback_julia = "\n\n# Define callback function. If the model function was called at this time and\n# state, save the values it computed: those were used in the step from this\n# time, while computing them again would draw new random numbers. Otherwise\n# (e.g. a save time between steps) compute them here.\nfunction %(callback_func_name)s(%(state_name)s, %(time_name)s, integrator)\n\n\tsdbuildR_saved = sdbuildR_kept_values(%(time_name)s, %(state_name)s)\n\tif sdbuildR_saved !== nothing\n\t\treturn filter(x -> !is_function_or_interp(x), sdbuildR_saved)\n\tend\n\n\t# Unpack state variables\n\t%(unpack_state_str)s%(unpack_pars_integrator_str)s\n\n\t# Update auxiliaries\n\t%(dynamic_eqn_str)s\n\n\t# Return intermediary values and remove functions\n\treturn filter(x -> !is_function_or_interp(x), (%(intermediary_values)s))\n\n\nend\n\n# Callback setup\n%(callback_setup)s",
+    keep_calls_julia = "\n\n# The model function keeps its last calls (time, state and the values to save)
+# for the saving callback. They are kept per task, so ensemble threads do not
+# share them, and the last 8 suffice: a fixed step makes at most 5 calls.
+function sdbuildR_keep_values!(t, state, values)
+    calls = get!(() -> Any[], task_local_storage(), :sdbuildR_calls)
+    length(calls) >= 8 && popfirst!(calls)
+    push!(calls, (t, copy(state), values))
+    nothing
+end
+
+# The values of the newest kept call at this state and time. The time may differ
+# in the last digit: a step can end at 0.7999999999999999 and be saved at 0.8.
+function sdbuildR_kept_values(t, state)
+    calls = get(task_local_storage(), :sdbuildR_calls, nothing)
+    calls === nothing && return nothing
+    for i in length(calls):-1:1
+        call_t, call_state, values = calls[i]
+        if call_state == state && abs(call_t - t) <= sqrt(eps(Float64)) * max(abs(t), 1.0)
+            return values
+        end
+    end
+    nothing
+end
+",
     callback_empty_julia = "\n\n# Define empty callback function\n%(intermediaries)s = nothing\n%(callback_name)s = nothing\n\n",
 
     # -- compile_run_ode -------------------------------------------------------
 
-    run_ode_r = "\n\n# Run ODE\n%(sim_df_name)s = as.data.frame(deSolve::ode(\n  func=%(ode_func_name)s,\n  y=%(initial_value_name)s,\n  times=%(times_name)s,\n  parms=%(parameter_name)s,\n  method = %(method)s%(root_arg)s\n)) %(check_root)s\n",
+    run_ode_r = "\n\n# Run ODE%(ode_comment)s\n%(sim_df_name)s = as.data.frame(%(ode_solver)s(\n  func=%(ode_func_name)s,\n  y=%(initial_value_name)s,\n  times=%(times_name)s,\n  parms=%(parameter_name)s,\n  method = %(method)s%(root_arg)s\n)) %(check_root)s\n",
     post_ode_r = "%(saveat_script)s# Wide to long (fast manual melt; equivalent to stats::reshape but avoids its per-call overhead)\n    %(sim_df_name)s <- as.data.frame(%(sim_df_name)s)\n    .sdb_melt_vars <- colnames(%(sim_df_name)s)[colnames(%(sim_df_name)s) != \"time\"]\n    .sdb_melt_n <- nrow(%(sim_df_name)s)\n    %(sim_df_name)s <- data.frame(\n       time = rep(%(sim_df_name)s[[\"time\"]], times = length(.sdb_melt_vars)),\n       variable = rep(.sdb_melt_vars, each = .sdb_melt_n),\n       value = unlist(%(sim_df_name)s[.sdb_melt_vars], use.names = FALSE),\n       stringsAsFactors = FALSE\n     )\nrownames(%(sim_df_name)s) <- NULL",
     run_ode_julia = "
 # Run ODE
@@ -182,7 +206,7 @@ function %(ensemble_output_func)s(sol, %(ensemble_ctx)s)
 end
 
 %(ensemble_prob_name)s = EnsembleProblem(%(prob_name)s, prob_func = %(ensemble_func_name)s, output_func = %(ensemble_output_func)s)
-%(warmup_str)s%(solution_name)s = Base.invokelatest(solve, %(ensemble_prob_name)s, %(method)s%(threaded_str)s, %(step_args)s, trajectories = %(ensemble_total_n)s);
+%(warmup_str)s%(solution_name)s = Base.invokelatest(solve, %(ensemble_prob_name)s, %(method)s%(threaded_str)s, %(step_args)s, trajectories = %(ensemble_total_n)s%(seed_arg)s);
     ",
 
     # -- compile_run_ode: Julia ensemble save dataframe -------------------------

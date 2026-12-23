@@ -77,6 +77,8 @@ verify.stockflow <- function(object, test = NULL, ...) {
     object <- do.call(sim_settings, c(list(object), varargs))
   }
 
+  # Generate the code, which also runs the diagnostics
+  object <- pre_assemble_components(object)
   check_summary_diagnostics(object)
 
   tests <- object[["unit_tests"]]

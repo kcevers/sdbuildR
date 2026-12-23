@@ -165,7 +165,7 @@ export_model <- function(object,
 }
 
 
-export_desolve_ <- function(object) {
+export_desolve_ <- function(object, call = rlang::caller_env()) {
   if (tolower(object[["sim_settings"]][["language"]]) != "r") {
     cli::cli_abort(c(
       "x" = '{.code format = "deSolve"} requires {.code language = "R"}.',
@@ -175,8 +175,10 @@ export_desolve_ <- function(object) {
 
   only_stocks <- isTRUE(object[["sim_settings"]][["only_stocks"]])
 
-  # Pre-assemble all static components (times, funcs, static, nonneg, ordering)
+  # Pre-assemble all static components (times, funcs, static, nonneg, ordering),
+  # then refuse a model that could not run, as simulate() does
   object <- pre_assemble_components(object)
+  check_summary_diagnostics(object, call = call)
 
   # Always compile ODE fresh to respect only_stocks
   object[["assemble"]][["ode"]] <- compile_ode(
@@ -221,7 +223,8 @@ inline_runtime_helpers <- function(script) {
   helpers <- c(
     "round_IM", "logit", "expit", "rbool", "rdist", "indexof", "length_IM",
     "contains_IM", "ramp", "pulse", "step", "seasonal", "nonnegative", "rem",
-    "mod", "%REM%", "logistic", "sigmoid", "hill", "ricker", "saveat_func"
+    "mod", "%REM%", "logistic", "sigmoid", "hill", "ricker", "saveat_func",
+    "ode_fixed_step"
   )
   used <- intersect(helpers, all.names(parse(text = script, keep.source = FALSE)))
   if ("%REM%" %in% used) used <- union("rem", used)

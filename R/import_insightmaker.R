@@ -201,3 +201,227 @@ import_insightmaker <- function(url,
   object <- finalize_imported_IM_object(ctx, object, keep_nonnegative_flow, keep_nonnegative_stock)
   object
 }
+
+
+# ===== Import context =====
+# The import pipeline keeps intermediate state (variables being converted) in a
+# context, apart from the model being built, so conversions happen in the right
+# order. Variables carry temporary Insight Maker columns (eqn_insightmaker,
+# name_insightmaker, id_insightmaker) until conversion is done.
+
+
+#' Create a new import conversion context
+#'
+#' Creates a context object for managing the import conversion pipeline.
+#' The context holds intermediate data while components are progressively
+#' moved to the object as they become ready.
+#'
+#' @param vendor Character. The source vendor (e.g., "insightmaker", "stella", "vensim").
+#'
+#' @returns A list with class "stockflow_import_context"
+#' @noRd
+#'
+create_import_context <- function(vendor) {
+  ctx <- list(
+    # The object being built - components added progressively as they become ready
+    object = new_stockflow(),
+
+    # Vendor identification
+    vendor = vendor,
+
+    # Source information (populated by caller)
+    file_path = NULL,
+    url = NULL,
+
+    # Raw model before any transformations (for import_metadata)
+    raw_model = NULL,
+
+    # Vendor-specific meta info (for import_metadata)
+    vendor_meta = list(),
+
+    # Variables in intermediate state (not yet ready for object)
+    # This is a list of variable specs, NOT yet a data frame
+    # Each element has: name, type, eqn, etc.
+    variables = list(),
+
+    # Original variable info (for import_metadata, captured before transformations)
+    original_variables = NULL,
+
+    # Macros in intermediate state (raw text, not yet parsed)
+    macros_raw = "",
+
+    # Original macro info (for import_metadata)
+    original_macros = NULL,
+
+    # Settings from the source model
+    settings = list(),
+
+    # Header info from the source model
+    meta = list()
+  )
+
+  class(ctx) <- c("stockflow_import_context", "list")
+  ctx
+}
+
+
+#' Add meta to context's object
+#'
+#' Once meta info is parsed, add it to the sfm.
+#'
+#' @param ctx Import context
+#' @param meta List with name, author, caption, etc.
+#'
+#' @returns Updated context
+#' @noRd
+#'
+ctx_add_meta <- function(ctx, meta) {
+  if (!is.null(meta) && length(meta) > 0) {
+    ctx$object[["meta"]] <- utils::modifyList(ctx$object[["meta"]], meta)
+  }
+  ctx
+}
+
+
+#' Store original variable info for import_metadata
+#'
+#' Captures the original variable information before any transformations.
+#' This should be called right after parsing, before any equation conversion.
+#'
+#' @param ctx Import context
+#'
+#' @returns Updated context with original_variables populated
+#' @noRd
+#'
+ctx_capture_original_variables <- function(ctx) {
+  if (length(ctx$variables) > 0) {
+    ctx$original_variables <- data.frame(
+      name = vapply(ctx$variables, function(x) x[["name"]] %||% NA_character_, character(1)),
+      original_id = vapply(ctx$variables, function(x) x[["id_insightmaker"]] %||% NA_character_, character(1)),
+      original_name = vapply(ctx$variables, function(x) x[["name_insightmaker"]] %||% x[["name"]] %||% NA_character_, character(1)),
+      original_eqn = vapply(ctx$variables, function(x) x[["eqn_insightmaker"]] %||% x[["eqn"]] %||% NA_character_, character(1)),
+      stringsAsFactors = FALSE
+    )
+  } else {
+    ctx$original_variables <- data.frame(
+      name = character(0),
+      original_id = character(0),
+      original_name = character(0),
+      original_eqn = character(0),
+      stringsAsFactors = FALSE
+    )
+  }
+  ctx
+}
+
+
+#' Store original macro info for import_metadata
+#'
+#' Captures the original macro information before any transformations.
+#'
+#' @param ctx Import context
+#'
+#' @returns Updated context with original_macros populated
+#' @noRd
+#'
+ctx_capture_original_macros <- function(ctx) {
+  if (nzchar(ctx$macros_raw)) {
+    ctx$original_macros <- data.frame(
+      name = "macros", # placeholder, actual parsing happens during conversion
+      original_name = "macros",
+      original_eqn = ctx$macros_raw,
+      stringsAsFactors = FALSE
+    )
+  } else {
+    ctx$original_macros <- data.frame(
+      name = character(0),
+      original_name = character(0),
+      original_eqn = character(0),
+      stringsAsFactors = FALSE
+    )
+  }
+  ctx
+}
+
+
+#' Move variables from context to object (raw, no Julia conversion)
+#'
+#' Adds variables to the object WITHOUT Julia conversion. This is used by import
+#' pipelines where equations need further conversion before Julia translation.
+#'
+#' The temporary Insight Maker columns (eqn_insightmaker, name_insightmaker,
+#' id_insightmaker) are added to object$variables here, and dropped again by
+#' finalize_imported_IM_object() once conversion is done.
+#'
+#' Uses get_variable_row() internally.
+#'
+#' @param ctx Import context
+#'
+#' @returns Updated context with variables added to object
+#' @noRd
+#'
+ctx_add_variables <- function(ctx) {
+  if (length(ctx$variables) == 0) {
+    return(ctx)
+  }
+
+  # Columns of the model's variable table, which get_variable_row() fills
+  valid_params <- colnames(empty_variables())
+
+  # Temporary columns, added to each row by hand
+  temp_cols <- c("eqn_insightmaker", "name_insightmaker", "id_insightmaker")
+
+  # Add temporary columns to object$variables if they don't exist yet
+  for (col in temp_cols) {
+    if (!col %in% colnames(ctx$object[["variables"]])) {
+      ctx$object[["variables"]][[col]] <- rep(NA_character_, nrow(ctx$object[["variables"]]))
+    }
+  }
+
+  for (elem in ctx$variables) {
+    # Copy eqn_insightmaker to eqn if it exists
+    if (!is.null(elem[["eqn_insightmaker"]])) {
+      elem[["eqn"]] <- elem[["eqn_insightmaker"]]
+    }
+
+    # Filter elem to only include columns of the variable table
+    elem_for_add <- elem[names(elem) %in% valid_params]
+
+    row <- do.call(get_variable_row, elem_for_add)
+
+    # Add temporary columns to the row
+    for (col in temp_cols) {
+      if (col %in% names(elem)) {
+        row[[col]] <- elem[[col]]
+      } else {
+        row[[col]] <- NA
+      }
+    }
+
+    ctx$object[["variables"]] <- bind_rows_(ctx$object[["variables"]], row)
+  }
+
+  ctx
+}
+
+
+#' Build import_metadata from context
+#'
+#' Creates the import_metadata structure from information gathered in the context.
+#'
+#' @param ctx Import context
+#'
+#' @returns import_metadata list structure
+#' @noRd
+#'
+ctx_build_import_metadata <- function(ctx) {
+  create_import_metadata(
+    vendor = ctx$vendor,
+    file_path = ctx$file_path,
+    url = ctx$url,
+    raw_model = ctx$raw_model,
+    vendor_meta = ctx$vendor_meta,
+    original_variables = ctx$original_variables,
+    original_macros = ctx$original_macros
+  )
+}

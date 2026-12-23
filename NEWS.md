@@ -11,9 +11,11 @@
 
 * `simulate()` and `ensemble()` now raise an error (class
   `sdbuildR_simulation_error`) when the simulation fails, showing the original
-  error message. Previously they gave a generic warning and returned an object
-  with `success = FALSE`. `verify()` still reports a failed simulation as a
-  failed test.
+  error message and, where it can be traced, the equation it came from (e.g.
+  "In the equation of flow `out`, `sqrt("a")` failed"). Previously they gave a
+  generic warning and returned an object with `success = FALSE`. The message
+  also shows how to print the generated code. `verify()` still reports a failed
+  simulation as a failed test.
 
 * `step()` is no longer exported, so loading sdbuildR no longer masks
   `stats::step()`. It can still be used in model equations. The Insight Maker
@@ -23,8 +25,41 @@
 * Name arguments (`name`, `to`, `from`, `source`, `vars`, ...) that are calls are
   now evaluated, so `constant(sfm, paste0("k", i), eqn = 1)` creates `k1`, `k2`,
   ... in a loop. Bare names are still taken literally, but a warning is given
-  when an R object of the same name exists and no model variable does
-  (e.g. `nm <- "energy"; stock(sfm, nm)`), pointing to `!!nm`.
+  when an R object of the same name exists and no model variable does, pointing
+  to `!!`: for names (e.g. `nm <- "energy"; stock(sfm, nm)` creates a stock
+  called `nm`) and for equations (e.g. `constant(sfm, "k", eqn = i)` refers to a
+  variable `i`).
+
+## Julia setup
+
+* sdbuildR now keeps a Julia environment per Julia minor version, so updating
+  Julia (e.g. from 1.12 to 1.13) no longer leaves `use_julia()` with an
+  environment built for another version. When the running Julia has no
+  environment yet, `use_julia()` offers to set it up in an interactive session,
+  and otherwise stops with a message to run `install_julia_env()`. Environments
+  for other Julia versions are removed once the new one is ready; set
+  `SDBUILDR_KEEP_JULIA_ENVS=true` to keep them. An existing environment is moved
+  to the new layout, without rebuilding it.
+
+* `use_julia(restart = TRUE)` checks the environment again, so that switching
+  Julia versions before restarting (e.g. with `JULIAUP_CHANNEL`) is picked up.
+
+## Faster model building
+
+* Editing a model (`update()`, `stock()`, `flow()`, `sim_settings()`, ...) no
+  longer generates its simulation code, which took 0.1 to 0.35 s per edit and
+  more as the model grew. The code is now generated when the model is run or
+  exported (`simulate()`, `ensemble()`, `verify()`, `export_model()`), and
+  reused while the model stays the same. Building a model of 120 variables one
+  edit at a time takes 3 s instead of 42 s. As a result, circular equations no
+  longer cause warnings while a model is being built: `summary()` lists them,
+  and `simulate()` reports them as an error.
+
+* In R, `simulate()` with `only_stocks = FALSE` evaluates the model once per
+  step instead of once more at every saved time (see the bug fix on saved
+  random values below). With the Euler method this makes simulations about 1.4
+  to 1.8 times faster; with RK4, which evaluates the model four times per step,
+  up to 1.1 times.
 
 ## Bug fixes
 
@@ -49,7 +84,42 @@
   sdbuildR helper functions a model uses (e.g. `step()`, `pulse()`), so the
   exported script runs without sdbuildR.
 
-* The tests no longer remove and reinstall the user's Julia environment.
+* `plot()` of a `verify()` result failed ("subscript out of bounds") when `test`,
+  `label` or `status` filtered out some, but not all, of the selected
+  conditions. The slider and dropdown now also show the conditions in the order
+  of `condition`, like the subplots.
+
+* Errors about problems in a model found while simulating now name the function
+  that was called (`simulate()`, `ensemble()` or `verify()`), not an internal
+  one.
+
+* With `only_stocks = FALSE`, auxiliaries and flows that draw random numbers
+  (e.g. `rnorm()`) were saved with new draws instead of the values the
+  simulation used, because both backends evaluated the model again at each
+  saved time. The saved values are now the ones computed during the run, so with
+  Euler the saved flows add up to the stocks. In R this applies to the methods
+  `"euler"`, `"rk2"` and `"rk4"`; deSolve's other methods are unchanged. In
+  Julia, seeded simulations of such models give different results than before,
+  and the stocks no longer depend on whether the flows are saved.
+
+* Seeded ensembles in Julia now give the same results whatever the number of
+  Julia threads, as each simulation gets its own seed. Before, the results
+  depended on how the simulations were divided over the threads.
+
+* `ensemble()` in R now returns the generated code in `script`, one script per
+  condition, as `simulate()` does. It was `NULL`.
+
+* After `change_type()` turned a flow into another type, `print()` still listed
+  it as an inflow or outflow of its stock.
+
+* `export_model(format = "deSolve")` now stops on the same problems as
+  `simulate()` (e.g. an undefined variable), instead of writing a script that
+  fails.
+
+* The tests no longer remove and reinstall the user's Julia environment. After
+  `devtools::load_all()`, the tests of parallel ensembles are skipped: their
+  workers would load the installed sdbuildR rather than the code under test,
+  and run its Julia setup.
 
 # sdbuildR 2.2.3
 

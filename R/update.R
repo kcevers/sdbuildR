@@ -62,7 +62,7 @@
 
 #' Convert a captured *name* argument to a character vector
 #'
-#' Like [.expr_to_char()], but calls other than `c()` are evaluated in `env`:
+#' Like `.expr_to_char()`, but calls other than `c()` are evaluated in `env`:
 #' a call can never be a variable name, so `paste0("k", i)` must mean its
 #' value. Bare symbols are still taken literally (`stock(sfm, prey)`).
 #'
@@ -120,7 +120,7 @@
 }
 
 
-#' Warn when a bare symbol is probably meant to be an R object
+#' Find the R object a bare symbol was probably meant to be
 #'
 #' `stock(sfm, nm)` creates a variable called "nm" even if `nm <- "energy"`
 #' exists; `constant(sfm, k, eqn = i)` refers to a model variable `i` even if
@@ -129,35 +129,65 @@
 #'
 #' @param expr Captured expression; only bare symbols are checked.
 #' @param env The user's environment.
-#' @param arg `"name"` or `"eqn"`.
-#' @param skip Names that are known model names (no warning).
-#' @param modes Modes of R objects that trigger the warning.
+#' @param skip Names that are known model names (no match).
+#' @param modes Modes of R objects that count.
+#' @returns `NULL`, or a list with the symbol (`nm`) and the object's value
+#'   (`val`), for `.warn_symbol_shadows_object()`.
 #' @noRd
-.warn_symbol_shadows_object <- function(expr, env, arg, skip = character(),
-                                        modes = "character") {
+.symbol_shadows_object <- function(expr, env, skip = character(),
+                                   modes = "character") {
   if (!rlang::is_symbol(expr)) {
-    return(invisible(NULL))
+    return(NULL)
   }
   nm <- rlang::as_name(expr)
   if (nm %in% skip) {
-    return(invisible(NULL))
+    return(NULL)
   }
   val <- .lookup_user_object(nm, env, modes)
   if (is.null(val)) {
+    return(NULL)
+  }
+  list(nm = nm, val = val)
+}
+
+
+#' Warn that a bare symbol was probably meant to be an R object
+#'
+#' @param shadow Result of `.symbol_shadows_object()`; no warning if `NULL`.
+#' @param arg `"name"` or `"eqn"`.
+#' @param name,type Name (after cleaning) and type of the new variable, for
+#'   `arg = "name"`. Give this warning once the variable exists.
+#' @returns `NULL`, invisibly.
+#' @noRd
+.warn_symbol_shadows_object <- function(shadow, arg, name = NULL, type = NULL) {
+  if (is.null(shadow)) {
     return(invisible(NULL))
   }
+  nm <- shadow[["nm"]]
+  val <- shadow[["val"]]
   shown <- if (length(val) > 3L) c(utils::head(val, 3L), "...") else val
+  object_line <- "There is also an R object {.code {nm}} in your environment with value {.val {shown}}."
 
-  first <- if (arg == "name") {
-    "The bare name {.code {nm}} is used literally: the variable will be called {.val {nm}}."
+  if (arg == "name") {
+    type_label <- .type_label(type)
+    meant <- if (length(val) == 1L) {
+      "In case you meant to name the {type_label} {.code {val}}, use {.code !!{nm}} instead of {.code {nm}}."
+    } else {
+      "In case you meant to use its values as names, use {.code !!{nm}} instead of {.code {nm}}."
+    }
+    cli::cli_warn(c(
+      "!" = "A new {type_label} called {.code {name}} was created.",
+      "i" = object_line,
+      ">" = meant
+    ))
   } else {
-    "{.code eqn = {nm}} refers to a model variable {.val {nm}}, which does not exist (yet)."
+    cli::cli_warn(c(
+      "!" = "{.code eqn = {nm}} refers to a variable {.val {nm}}, which does not exist in the model (yet).",
+      "i" = object_line,
+      ">" = "In case you meant to use its value, write {.code eqn = !!{nm}} instead of {.code eqn = {nm}}."
+    ))
   }
-  cli::cli_warn(c(
-    "!" = first,
-    "i" = "There is also an R object {.code {nm}} with value {.val {shown}}.",
-    ">" = "To use its value, write {.code {arg} = !!{nm}}."
-  ))
+  invisible(NULL)
 }
 
 
@@ -1377,17 +1407,18 @@ update.stockflow <- function(object, name, type = NULL,
   if (!missing(source)) source <- .name_expr_to_char(rlang::enexpr(source), env)
 
   # Warn when a bare symbol is probably meant to be an R object (Reviewer: the
-  # symbol `nm` silently became a variable called "nm").
+  # symbol `nm` silently became a variable called "nm"). The warning about the
+  # name reports the new variable, so it is given once that variable exists.
   var_names_before <- object[["variables"]][["name"]]
-  .warn_symbol_shadows_object(name_expr, env,
-    arg = "name", skip = var_names_before, modes = "character"
+  name_shadow <- .symbol_shadows_object(name_expr, env,
+    skip = var_names_before, modes = "character"
   )
   if (!missing(eqn)) {
-    .warn_symbol_shadows_object(eqn_expr, env,
-      arg = "eqn",
+    eqn_shadow <- .symbol_shadows_object(eqn_expr, env,
       skip = c(var_names_before, name, "t", "dt", "pi", "TRUE", "FALSE", "T", "F", "Inf", "NaN", "NA"),
       modes = c("numeric", "character", "logical")
     )
+    .warn_symbol_shadows_object(eqn_shadow, arg = "eqn")
   }
 
   passed_arg <- setdiff(names(match.call()[-1]), c("object", "df"))
@@ -1545,18 +1576,18 @@ update.stockflow <- function(object, name, type = NULL,
     object <- invalidate_assemble(object, "funcs")
     object <- sanitize_stockflow(object)
     validate_stockflow(object)
+    .warn_symbol_shadows_object(name_shadow, "name", args[["name"]], args[["type"]])
     return(object)
   }
 
-  # Prepare model for assembly/simulation
+  # Prepare model for assembly/simulation. The code itself is generated when the
+  # model is run (see pre_assemble_components()).
   object <- .prepare_model_for_assembly(object,
     modified_names = name,
     sanitize = TRUE
   )
 
-  # Pre-assemble components (deferrable; see maybe_pre_assemble)
-  object <- maybe_pre_assemble(object)
-
+  .warn_symbol_shadows_object(name_shadow, "name", args[["name"]], args[["type"]])
   object
 }
 

@@ -342,10 +342,14 @@ compile_run_ode_ensemble <- function(object, ensemble_pars, static, only_stocks)
     )
   }
 
-  # Seeding is applied by wrapping the whole script in with_rng() at include
-  # time (see jl_include_command()), so the per-iteration template hooks are
-  # left empty here.
+  # The whole script runs inside with_rng(seed) (see jl_include_command()), so
+  # the per-iteration template hooks are left empty here. That alone would
+  # make results depend on the number of threads, as threads take trajectories
+  # in turn from one random stream. With `seed`, SciML instead derives a seed
+  # for each trajectory and seeds its random stream before prob_func runs.
   use_with_rng_open <- use_with_rng_close <- ""
+  seed <- object[["sim_settings"]][["seed"]]
+  seed_arg <- if (is_defined(seed)) paste0(", seed = ", seed) else ""
 
   # When using EnsembleThreads(), add a warm-up solve to force JIT compilation
   # of all solver code paths before threads are spawned. This prevents a known
@@ -375,7 +379,8 @@ compile_run_ode_ensemble <- function(object, ensemble_pars, static, only_stocks)
     threaded_str = ifelse(ensemble_pars[["threaded"]], ", EnsembleThreads()", ""),
     warmup_str = warmup_str,
     use_with_rng_open = use_with_rng_open,
-    use_with_rng_close = use_with_rng_close
+    use_with_rng_close = use_with_rng_close,
+    seed_arg = seed_arg
   )
 }
 

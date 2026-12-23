@@ -268,6 +268,29 @@ get_insightmaker_model <- function(url, file, fileext = c("InsightMaker", "json"
 }
 
 
+#' Apply purrr::map() and unlist() whilst preserving NULL
+#'
+#' @param x List
+#' @param element_name String, desired name of list
+#' @param change_null_to String, what to change NULL to
+#'
+#' @returns Vector
+#' @noRd
+#'
+get_map <- function(x, element_name, change_null_to = "") {
+  if (length(x) == 0) {
+    return(character(0))
+  }
+
+  x_list <- lapply(x, `[[`, element_name)
+  # Unlist preserving NULL
+  x_list[vapply(x_list, function(x) {
+    is.null(x) | length(x) == 0
+  }, logical(1))] <- change_null_to
+  return(unlist(x_list))
+}
+
+
 #' Create import metadata structure
 #'
 #' Creates a standardized metadata structure for imported models. This structure
@@ -322,47 +345,6 @@ create_import_metadata <- function(vendor,
     original_variables = original_variables,
     original_macros = original_macros
   )
-}
-
-
-validate_json_path <- function(path, add_fileext = TRUE) {
-  # Check it's a character string
-  if (!is.character(path) || length(path) != 1) {
-    cli::cli_abort(c(
-      "Invalid {.arg path} argument.",
-      "x" = "The {.arg path} argument must be a single {.cls character} string.",
-      ">" = "Provide the path as a single string."
-    ))
-  }
-
-  # Check extension
-  ext <- tools::file_ext(path)
-  if (ext == "" && add_fileext) {
-    path <- paste0(path, ".json")
-  } else if (ext != "json") {
-    cli::cli_abort(c(
-      "Invalid file extension.",
-      "x" = "The {.arg path} must have a {.code .json} extension.",
-      ">" = "Specify a path ending with {.code .json}."
-    ))
-  }
-
-  # Check directory exists (if creating file)
-  dir_path <- dirname(path)
-  if (!dir.exists(dir_path)) {
-    cli::cli_abort(c(
-      "Directory not found.",
-      "x" = "The directory does not exist: {.file {dir_path}}.",
-      ">" = "Create the directory or specify a valid path."
-    ))
-  }
-
-  # # Optional: check if file already exists
-  # if (file.exists(path)) {
-  #   warning("File already exists and will be overwritten: ", path)
-  # }
-
-  return(path)
 }
 
 
