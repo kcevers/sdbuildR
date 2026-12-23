@@ -38,7 +38,7 @@ arg_map_conv <- function(extra = character()) {
   var_names <- unique(c(
     "x", "y", "a", "b", "tbl", "cond", "times", "n", "s", "p1", "p2", extra
   ))
-  function(eqn) convert_equations_julia("aux", "z", eqn, var_names)[["eqn"]]
+  function(eqn) convert_equations_julia("aux", "z", eqn, var_names)
 }
 
 

@@ -43,7 +43,7 @@ emit_julia_call_args <- function(args, var_names) {
   arg_names <- names(args)
   if (is.null(arg_names)) arg_names <- rep("", length(args))
   if ("na.rm" %in% arg_names) {
-    .ast_bail()
+    .ast_unsupported("Argument `na.rm` is not supported in Julia equations.", "Use `na.omit(x)` instead.")
   }
 
   ifelse(nzchar(arg_names), paste0(arg_names, " = ", emitted), emitted)
@@ -81,8 +81,8 @@ emit_mapped_julia_call <- function(x, arg_strings, var_names) {
       x[["add_first_arg"]],
       ifelse(nzchar(x[["add_first_arg"]]) & nzchar(arg), ", ", ""),
       arg,
-      x[["add_second_arg"]],
-      ifelse(nzchar(x[["add_second_arg"]]) & nzchar(arg), ", ", "")
+      ifelse(nzchar(x[["add_second_arg"]]) & nzchar(arg), ", ", ""),
+      x[["add_second_arg"]]
     ))
   } else if (syntax == "syntaxD") {
     return(conv_distribution(
@@ -94,5 +94,5 @@ emit_mapped_julia_call <- function(x, arg_strings, var_names) {
     return(conv_sample(named_arg, x[["R_first_iter"]], x[["julia"]]))
   }
 
-  .ast_bail()
+  cli::cli_abort("Unknown translation syntax {.val {syntax}}.", .internal = TRUE)
 }

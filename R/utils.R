@@ -1121,7 +1121,7 @@ parse_args <- function(bracket_arg) {
 #' @param arg Vector with arguments in strings
 #' @param func_name String with name of R function
 #' @param default_arg Either NULL or named list of default arguments
-#' @inheritParams convert_builtin_functions_julia_old
+#' @inheritParams convert_equations_julia
 #'
 #' @noRd
 #' @returns List with named and sorted arguments
@@ -1298,7 +1298,7 @@ sort_args <- function(arg, func_name, default_arg = NULL, var_names = NULL,
 
   # Lowercase logical defaults injected from R formals (e.g. ignore.case = FALSE)
   # so they are valid Julia. User-supplied TRUE/FALSE in the equation are already
-  # converted earlier by replace_op_julia(); only injected defaults remain.
+  # translated with the rest of the equation; only injected defaults remain.
   arg_R <- lapply(arg_R, function(v) {
     if (is.null(v)) {
       return(v)
@@ -1389,7 +1389,7 @@ apply_replacements_reversed <- function(x, df, replacement = df[["replacement"]]
 
 #' Replace a dictionary of operators in an equation
 #'
-#' Shared engine behind replace_op_IM() and replace_op_julia_impl(). Locates
+#' Engine behind replace_op_IM(). Locates
 #' every operator in `op`, drops matches that fall inside quoted strings / variable
 #' names (and any spans flagged by `extra_exclude`), removes no-op matches, and
 #' splices in the replacements from last to first.
@@ -1651,8 +1651,7 @@ get_range_quot <- function(eqn) {
 
 #' Select the innermost built-in function to convert next
 #'
-#' Shared step of convert_builtin_functions_IM() and
-#' convert_builtin_functions_julia_old(). Given the detected function matches
+#' Step of convert_builtin_functions_IM(). Given the detected function matches
 #' (`idx_df`), it pairs each function with its opening round bracket, adds back the
 #' functions that take no brackets, and returns the single most deeply nested match
 #' (the one to convert first so that nested calls are resolved inside-out).

@@ -1,6 +1,5 @@
-# AST-based R -> Julia translator (convert_eqn_ast_julia)
-# Fast path used by the Julia backend; falls back to convert_equations_julia()
-# for anything it does not handle.
+# AST-based R -> Julia translator (convert_eqn_ast_julia), the only
+# translation the Julia backend uses
 
 
 test_that("arithmetic operators are broadcast and numbers become floats", {
@@ -53,7 +52,7 @@ test_that("distributions reuse the existing reparameterisation", {
 
   expect_equal(
     convert_eqn_ast_julia("rnorm(1, dt)", vnames),
-    convert_equations_julia("aux", "z", "rnorm(1, dt)", vnames)[["eqn"]]
+    "rand(Distributions.Normal(dt, 1.0))"
   )
 })
 
@@ -64,10 +63,65 @@ test_that("ranges, indexing and special operators translate", {
   expect_equal(convert_eqn_ast_julia("1:n", vnames), "1:n") # integer range bound
   expect_equal(convert_eqn_ast_julia("v[1]", vnames), "v[1]") # integer index (not v[1.0])
   expect_equal(convert_eqn_ast_julia("v[i]", vnames), "v[i]")
-  expect_equal(convert_eqn_ast_julia("a %/% b", vnames), "a \\u2298 b")
-  expect_equal(convert_eqn_ast_julia("a %% b", vnames), "a \\u2295 b")
-  expect_equal(convert_eqn_ast_julia("a %in% b", vnames), "a in b")
-  expect_equal(convert_eqn_ast_julia("a %*% b", vnames), "a * b")
+  expect_equal(convert_eqn_ast_julia("a %/% b", vnames), "(a .\\u2298 b)")
+  expect_equal(convert_eqn_ast_julia("a %% b", vnames), "(a .\\u2295 b)")
+  expect_equal(convert_eqn_ast_julia("a %REM% b", vnames), "(a .% b)")
+  expect_equal(convert_eqn_ast_julia("a %in% b", vnames), "in(b).(a)")
+  expect_equal(convert_eqn_ast_julia("a %*% b", vnames), "(a * b)")
+})
+
+test_that("operators keep R's grouping where Julia's order of operations differs", {
+  vnames <- julia_ast_vnames()
+
+  # R's %op% operators bind tighter than * and +
+  expect_equal(convert_eqn_ast_julia("a + b %% c", vnames), "a .+ (b .\\u2295 c)")
+  expect_equal(convert_eqn_ast_julia("a %% b * c", vnames), "(a .\\u2295 b) .* c")
+  expect_equal(convert_eqn_ast_julia("a * b %/% c", vnames), "a .* (b .\\u2298 c)")
+  expect_equal(convert_eqn_ast_julia("-7 %% 3", vnames), "((-7.0) .\\u2295 3.0)")
+  # R's ! applies to the whole comparison
+  expect_equal(convert_eqn_ast_julia("!a == b", vnames), ".!(a .== b)")
+  expect_equal(convert_eqn_ast_julia("!a %in% b", vnames), ".!(in(b).(a))")
+  expect_equal(convert_eqn_ast_julia("!a", vnames), ".!a")
+  # & and | come after comparisons in R, as && and || do in both
+  expect_equal(convert_eqn_ast_julia("a > b & c < x", vnames), "((a .> b) .& (c .< x))")
+  expect_equal(convert_eqn_ast_julia("a | b", vnames), "(a .| b)")
+  expect_equal(convert_eqn_ast_julia("a > b && c < x", vnames), "a .> b && c .< x")
+  # Arithmetic is ordered the same way, so it gets no extra parentheses
+  expect_equal(convert_eqn_ast_julia("-x^2", vnames), "-x .^ 2.0")
+  expect_equal(convert_eqn_ast_julia("a + b * c", vnames), "a .+ b .* c")
+})
+
+test_that("functions that Julia defines differently use R's version", {
+  vnames <- julia_ast_vnames()
+
+  # NaN outside the domain, as in R (see inst/r_functions.jl)
+  expect_equal(convert_eqn_ast_julia("sqrt(a)", vnames), "r_sqrt.(a)")
+  expect_equal(convert_eqn_ast_julia("asin(a)", vnames), "r_asin.(a)")
+  # R's log() takes the base second, Julia's first
+  expect_equal(convert_eqn_ast_julia("log(a)", vnames), "r_log.(a)")
+  expect_equal(convert_eqn_ast_julia("log(a, 2)", vnames), "r_log.(a, 2.0)")
+  expect_equal(convert_eqn_ast_julia("log(a, base = b)", vnames), "r_log.(a, b)")
+  expect_equal(convert_eqn_ast_julia("atan2(a, b)", vnames), "atan.(a, b)")
+  # Powers that are whole numbers written out agree; other powers can be NaN
+  expect_equal(convert_eqn_ast_julia("a^2", vnames), "a .^ 2.0")
+  expect_equal(convert_eqn_ast_julia("a^0.5", vnames), "r_pow.(a, 0.5)")
+  expect_equal(convert_eqn_ast_julia("a^b", vnames), "r_pow.(a, b)")
+  # A second argument goes after the first
+  expect_equal(convert_eqn_ast_julia("nrow(a)", vnames), "size(a, 1)")
+  expect_equal(convert_eqn_ast_julia("ncol(a)", vnames), "size(a, 2)")
+})
+
+test_that("the functions inst/r_functions.jl defines are protected names", {
+  # The translated equations call them, so a model variable cannot shadow them
+  lines <- readLines(system.file("r_functions.jl", package = "sdbuildR"))
+  one_line <- grep("^[A-Za-z_][A-Za-z0-9_!]*\\(.*\\)\\s*=(?!=)", lines, value = TRUE, perl = TRUE)
+  blocks <- grep("^function\\s+", lines, value = TRUE)
+  helpers <- c(
+    sub("\\(.*$", "", one_line),
+    sub("^function\\s+([A-Za-z_][A-Za-z0-9_!]*).*$", "\\1", blocks)
+  )
+  expect_true(all(c("r_sqrt", "r_na_lookup") %in% helpers))
+  expect_true(all(helpers %in% protected_names))
 })
 
 test_that("control flow and function definitions translate", {
@@ -91,14 +145,35 @@ test_that("control flow and function definitions translate", {
   expect_match(out, "end$")
 })
 
-test_that("genuinely unsupported constructs return NULL (caller falls back)", {
+test_that("unsupported constructs give an error that names them", {
   vnames <- julia_ast_vnames()
+  unsupported <- function(eqn, msg) {
+    expect_error(convert_eqn_ast_julia(eqn, vnames), msg,
+      class = "stockflow_julia_conversion_error"
+    )
+  }
 
-  expect_null(convert_eqn_ast_julia("a$b", vnames)) # field access
-  expect_null(convert_eqn_ast_julia("a@b", vnames)) # slot access
+  unsupported("a$b", "`\\$` is not supported")
+  unsupported("a@b", "`@` is not supported")
+  unsupported("a %o% b", "`%o%` is not supported")
+  unsupported("a ~ b", "`~` is not supported")
+  unsupported("(f)(x)", "`\\(f\\)` is not supported")
+  unsupported("(function(x) { x })(2)", "`\\(function\\(x\\) \\{")
+  unsupported("f <- function(...) 1", "`...` argument")
+  unsupported("f <- function(a = 1, x) x", "default value must come after")
+  unsupported("x[TRUE]", "Logical indices")
+  unsupported("v[1.5]", "not whole numbers")
+  unsupported("sum(x, na.rm = TRUE)", "na.rm")
+
+  # Through the model's translation, the error names the variable
+  expect_error(
+    convert_equations_julia("aux", "z", "a %o% b", vnames),
+    "the equation of `z`.*`%o%` is not supported",
+    class = "stockflow_julia_conversion_error"
+  )
 })
 
-test_that("non-finite and missing literals are handled or fall back", {
+test_that("non-finite and missing literals translate", {
   vnames <- julia_ast_vnames()
 
   expect_equal(convert_eqn_ast_julia("Inf", vnames), "Inf")
@@ -112,10 +187,9 @@ test_that("non-finite and missing literals are handled or fall back", {
   expect_equal(convert_eqn_ast_julia("c(T, F, TRUE, FALSE)", vnames), "[true, false, true, false]")
 })
 
-test_that("AST and legacy translators agree on deterministic template equations", {
+test_that("every equation of every template translates to Julia", {
   skip_on_cran()
 
-  # Equivalence check over real model equations (excludes stochastic calls).
   eqns <- c()
   for (tp in templates()) {
     sfm <- tryCatch(stockflow(tp), error = function(e) NULL)
@@ -129,10 +203,7 @@ test_that("AST and legacy translators agree on deterministic template equations"
     if (is.null(s)) character(0) else get_model_var(s)
   })))
 
-  # Every equation translates without falling back (AST covers them).
-  fell_back <- vapply(
-    eqns, function(e) is.null(convert_eqn_ast_julia(e, vnames)),
-    logical(1)
-  )
-  expect_false(any(fell_back))
+  for (e in eqns) {
+    expect_no_error(convert_eqn_ast_julia(e, vnames))
+  }
 })

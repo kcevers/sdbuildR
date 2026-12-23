@@ -106,6 +106,31 @@
   Julia threads, as each simulation gets its own seed. Before, the results
   depended on how the simulations were divided over the threads.
 
+* Julia models now give `NaN` where R does, instead of stopping with an error:
+  for `sqrt()`, `log()`, `log2()`, `log10()`, `log1p()`, `asin()`, `acos()`,
+  `acosh()` and `atanh()` outside their domain (e.g. `sqrt(-1)`), and for a
+  negative number to a power that is not a whole number (e.g. `(-8)^(1/3)`).
+
+* In Julia models, `log(x, base)` gave the logarithm of `base` to base `x`, as
+  Julia's `log()` takes the base first, and `log(x, base = b)` failed.
+  `nrow()`, `ncol()`, `choose()`, `factorial()` and `atan2()` failed, and so
+  did `log()`, `log1p()`, the hyperbolic functions, `%%` and `%/%` on vectors.
+  `gamma()`, `beta()` and their relatives, and `factorial()` of a number that
+  is not whole, are not available in Julia models.
+
+* In Julia models, `%%`, `%/%`, `%REM%`, `%in%` and `!` now follow R's order of
+  operations: `a + b %% c` was computed as `(a + b) %% c`, and `!a == b` as
+  `(!a) == b`. `x %in% y` now checks each element of `x`, and `&`, `|` and `!`
+  now work element by element on vectors, as in R; they failed on vectors.
+
+* R equations are now translated to Julia in one way only, from their parse
+  tree; the older text-based translation, used when that failed, is removed.
+  Equations that cannot be translated stop with an error that names what is
+  not supported, e.g. a function with a `...` argument.
+
+* Lookups with `extrapolation = "NA"` failed to simulate ("object 'na' not
+  found" in R).
+
 * `ensemble()` in R now returns the generated code in `script`, one script per
   condition, as `simulate()` does. It was `NULL`.
 

@@ -854,8 +854,10 @@ ready_julia <- function() {
 # variable binding into Julia is required.
 expect_r_julia_equal <- function(expr, tolerance = 1e-9, var_names = character(0)) {
   r_val <- eval(parse(text = expr), envir = globalenv())
-  jl_code <- decode_unicode(convert_equations_julia("aux", "z", expr, var_names)[["eqn"]])
-  jl_val <- julia_eval(jl_code)
+  jl_code <- decode_unicode(convert_equations_julia("aux", "z", expr, var_names))
+  # JuliaConnectoR returns a BitArray (e.g. from .&) as a proxy, an Array{Bool}
+  # as a logical vector
+  jl_val <- julia_eval(paste0("let v = (", jl_code, "); v isa BitArray ? Array{Bool}(v) : v end"))
   expect_equal(r_val, jl_val, tolerance = tolerance, info = paste0(expr, "  ->  ", jl_code))
 }
 

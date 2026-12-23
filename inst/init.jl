@@ -15,6 +15,9 @@ using Statistics
 using StatsBase
 using SystemDynamicsBuildR
 
+# R versions of functions that Julia defines differently
+include(joinpath(@__DIR__, "r_functions.jl"))
+
 # Add initialization of sdbuildR
 init_sdbuildR = true
 

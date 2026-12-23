@@ -534,15 +534,17 @@
 
 
 .validate_extrapolation_arg <- function(extrapolation) {
-  extrapolation <- tolower(extrapolation)
-  if (!all(extrapolation %in% c("nearest", "na"))) {
+  # Any capitalisation is accepted; the code generation expects these spellings
+  spelling <- c(nearest = "nearest", na = "NA")
+  key <- tolower(extrapolation)
+  if (!all(key %in% names(spelling))) {
     cli::cli_abort(c(
       "Invalid {.arg extrapolation} value.",
       "x" = "The {.arg extrapolation} must be {.code 'nearest'} or {.code 'NA'}.",
       "i" = "Received: {.code {extrapolation}}."
     ))
   }
-  extrapolation
+  unname(spelling[key])
 }
 
 

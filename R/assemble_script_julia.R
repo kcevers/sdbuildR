@@ -106,13 +106,12 @@ check_no_keyword_arg <- function(object, var_names) {
   eqns <- character(nrow(object[["variables"]]))
   for (i in seq_len(nrow(object[["variables"]]))) {
     if (object[["variables"]][i, "type"] %in% c("stock", "flow", "constant", "aux")) {
-      result <- convert_equations_julia(
+      eqns[i] <- convert_equations_julia(
         type = object[["variables"]][i, "type"],
         name = object[["variables"]][i, "name"],
         eqn = object[["variables"]][i, "eqn"],
         var_names = var_names
       )
-      eqns[i] <- result[["eqn"]]
     }
   }
 

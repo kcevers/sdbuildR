@@ -346,17 +346,26 @@ get_syntax_julia <- function() {
       "cummin", "r_cummin", "syntax1", "", "", FALSE,
       "diff", "r_diff", "syntax1", "", "", FALSE,
       "rep", "r_rep", "syntax1", "", "", FALSE,
-      "factorial", "factorial", "syntax1", "", "", TRUE,
-      "choose", "binomial", "syntax1", "", "", TRUE,
+      # R accepts any number in these, Julia only integers (see inst/r_functions.jl)
+      "factorial", "r_factorial", "syntax1", "", "", TRUE,
+      "choose", "r_choose", "syntax1", "", "", TRUE,
       "trimws", "strip", "syntax1", "", "", TRUE,
       "abs", "abs", "syntax1", "", "", TRUE,
       "sign", "sign", "syntax1", "", "", TRUE,
       "cos", "cos", "syntax1", "", "", TRUE,
       "sin", "sin", "syntax1", "", "", TRUE,
       "tan", "tan", "syntax1", "", "", TRUE,
-      "acos", "acos", "syntax1", "", "", TRUE,
-      "asin", "asin", "syntax1", "", "", TRUE,
+      # r_* versions give NaN outside the domain, as R does (see inst/r_functions.jl)
+      "acos", "r_acos", "syntax1", "", "", TRUE,
+      "asin", "r_asin", "syntax1", "", "", TRUE,
       "atan", "atan", "syntax1", "", "", TRUE,
+      "atan2", "atan", "syntax1", "", "", TRUE,
+      "sinh", "sinh", "syntax1", "", "", TRUE,
+      "cosh", "cosh", "syntax1", "", "", TRUE,
+      "tanh", "tanh", "syntax1", "", "", TRUE,
+      "asinh", "asinh", "syntax1", "", "", TRUE,
+      "acosh", "r_acosh", "syntax1", "", "", TRUE,
+      "atanh", "r_atanh", "syntax1", "", "", TRUE,
       "cospi", "cospi", "syntax1", "", "", TRUE,
       "sinpi", "sinpi", "syntax1", "", "", TRUE,
       "tanpi", "tanpi", "syntax1", "", "", TRUE,
@@ -375,11 +384,13 @@ get_syntax_julia <- function() {
       "which.max", "argmax", "syntax1", "", "", FALSE,
       "exp", "exp", "syntax1", "", "", TRUE,
       "expm1", "expm1", "syntax1", "", "", TRUE,
-      # "log", "log", "syntax1", "", "", TRUE, # **to do, put base first!
+      # r_log() takes the base second, as R does
+      "log", "r_log", "syntax1", "", "", TRUE,
+      "log1p", "r_log1p", "syntax1", "", "", TRUE,
       # "logb", "logb", "syntax1", "", "", TRUE,
-      "log2", "log2", "syntax1", "", "", TRUE,
-      "log10", "log10", "syntax1", "", "", TRUE,
-      "sqrt", "sqrt", "syntax1", "", "", TRUE,
+      "log2", "r_log2", "syntax1", "", "", TRUE,
+      "log10", "r_log10", "syntax1", "", "", TRUE,
+      "sqrt", "r_sqrt", "syntax1", "", "", TRUE,
       "dim", "size", "syntax1", "", "", FALSE,
       "nrow", "size", "syntax1", "", "1", FALSE,
       "ncol", "size", "syntax1", "", "2", FALSE,
@@ -753,6 +764,8 @@ create_julia_project_toml_init <- function(use_github_release = TRUE) {
     # "# Extend min/max: when applied to a single vector, use minimum, like in R\n",
     # "Base.min(v::AbstractVector) = minimum(v)\n",
     # "Base.max(v::AbstractVector) = maximum(v)\n",  "\n\n",
+    "# R versions of functions that Julia defines differently\n",
+    "include(joinpath(@__DIR__, \"r_functions.jl\"))\n\n",
     "# Add initialization of ", pkg_name, "\n",
     P[["init_sdbuildR"]], " = true\n"
   )
@@ -770,6 +783,23 @@ create_julia_project_toml_init <- function(use_github_release = TRUE) {
 #' @param use_github_release Whether to fetch from GitHub release (TRUE) or main branch (FALSE)
 #' @returns character vector of exported function names from the Julia package
 #' @noRd
+#' Names of the functions inst/r_functions.jl defines
+#'
+#' The translated equations call them, so models cannot use their names.
+#'
+#' @noRd
+#' @returns Character vector
+r_functions_jl <- function() {
+  lines <- readLines(file.path("inst", "r_functions.jl"))
+  one_line <- grep("^[A-Za-z_][A-Za-z0-9_!]*\\(.*\\)\\s*=(?!=)", lines, value = TRUE, perl = TRUE)
+  blocks <- grep("^function\\s+", lines, value = TRUE)
+  unique(c(
+    sub("\\(.*$", "", one_line),
+    sub("^function\\s+([A-Za-z_][A-Za-z0-9_!]*).*$", "\\1", blocks)
+  ))
+}
+
+
 fetch_jl_functions <- function(use_github_release = TRUE) {
   ref <- ifelse(use_github_release, paste0("v", P[["jl_pkg_version_github_release"]]), "main")
   url <- sprintf(
@@ -826,6 +856,9 @@ protected_names <- c(
 
   # Add Julia custom function names
   fetch_jl_functions(use_github_release = use_github_release),
+
+  # Add the functions inst/r_functions.jl defines
+  r_functions_jl(),
 
   # These are variables in the ode and cannot be model element names
   unname(unlist(P[names(P) %in% c(

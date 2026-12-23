@@ -128,14 +128,12 @@ lang_adapter_julia <- function() {
   list(
     language = "Julia",
 
-    # Convert R equation syntax to Julia. convert_equations_julia() uses the AST
-    # path internally and falls back for constructs it does not handle.
+    # Convert R equation syntax to Julia
     convert_eqn = function(type, name, eqn, var_names) {
-      result <- convert_equations_julia(
+      convert_equations_julia(
         type = type, name = name, eqn = eqn,
         var_names = var_names
       )
-      result[["eqn"]]
     },
 
     # Graphical function formatting
@@ -156,6 +154,14 @@ lang_adapter_julia <- function() {
         ypts_str <- paste0("[", paste0(as.character(ypts_val), collapse = ", "), "]")
       } else {
         ypts_str <- sub("\\)$", "]", sub("^c\\(", "[", ypts_val))
+      }
+
+      # NaN outside the points, where R gives NA (see inst/r_functions.jl)
+      if (identical(row[["extrapolation"]], "NA")) {
+        return(sprintf(
+          "%s = r_na_lookup(%s,\n\t%s, method = \"%s\")",
+          row[["name"]], xpts_str, ypts_str, row[["interpolation"]]
+        ))
       }
 
       sprintf(
@@ -211,13 +217,12 @@ lang_adapter_julia <- function() {
     # Func equation formatting: Julia converts R syntax to Julia
     convert_func_eqn = function(name, eqn, var_names) {
       full_eqn <- if (nzchar(name) && !startsWith(name, ".")) paste0(name, " = ", eqn) else eqn
-      result <- convert_equations_julia(
+      convert_equations_julia(
         type = P[["func_name"]],
         name = name,
         eqn = full_eqn,
         var_names = var_names
       )
-      result[["eqn"]]
     }
   )
 }

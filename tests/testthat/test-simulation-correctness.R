@@ -42,6 +42,57 @@ test_that("non-negative stocks are clamped at zero in Julia, as in R", {
   expect_true(all(x >= 0))
 })
 
+test_that("sqrt() of a negative stock is NaN in R and in Julia", {
+  skip_if_julia_not_ready()
+  # Julia's sqrt() throws an error instead
+  sfm <- stockflow() |>
+    sim_settings(stop = 1, dt = 0.1, only_stocks = FALSE) |>
+    stock(X, eqn = -1) |>
+    aux(root, eqn = sqrt(X)) |>
+    flow(inflow, eqn = 0, to = X)
+  r <- suppressWarnings(simulate(sfm, quiet = TRUE))
+  j <- simulate(sim_settings(sfm, language = "Julia"), quiet = TRUE)
+  expect_true(all(is.nan(as.data.frame(r, direction = "wide")[["root"]])))
+  expect_true(all(is.nan(as.data.frame(j, direction = "wide")[["root"]])))
+})
+
+lookup_model <- function(interpolation, extrapolation) {
+  # X runs from 0 to 6, beyond the lookup's points on both sides. The points lie
+  # between the steps of X, where rounding cannot decide which side X is on.
+  stockflow() |>
+    sim_settings(start = 0, stop = 6, dt = 0.1, only_stocks = FALSE) |>
+    stock(X, eqn = 0) |>
+    flow(inflow, eqn = 1, to = X) |>
+    lookup(gf,
+      xpts = c(1.05, 3.05, 5.05), ypts = c(10, 30, 20),
+      interpolation = interpolation, extrapolation = extrapolation
+    ) |>
+    aux(y, eqn = gf(X))
+}
+
+test_that("lookups with extrapolation = 'NA' give NA outside their points", {
+  sfm <- lookup_model("linear", "NA")
+  expect_equal(sfm$variables$extrapolation[sfm$variables$name == "gf"], "NA")
+  d <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")
+  y <- d$y[match(c(0.5, 2, 5.5), round(d$time, 10))]
+  expect_equal(y, c(NA, 19.5, NA))
+})
+
+test_that("lookups give the same values in R and in Julia", {
+  skip_if_julia_not_ready()
+  for (interpolation in c("linear", "constant")) {
+    for (extrapolation in c("nearest", "NA")) {
+      sfm <- lookup_model(interpolation, extrapolation)
+      r <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")
+      j <- as.data.frame(
+        simulate(sim_settings(sfm, language = "Julia"), quiet = TRUE),
+        direction = "wide"
+      )
+      expect_equal(j$y, r$y, info = paste(interpolation, extrapolation))
+    }
+  }
+})
+
 test_that("a failed simulation is an error carrying the original message", {
   bad <- stockflow() |>
     stock(X, eqn = 1) |>
