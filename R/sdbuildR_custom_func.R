@@ -567,9 +567,6 @@ nonnegative <- function(x) {
 #' b <- -3
 #' rem(a, b)
 #' mod(a, b)
-#'
-#' # Alternative way of computing the remainder:
-#' a %REM% b
 rem <- function(a, b) {
   a - b * trunc(a / b)
 }
@@ -583,8 +580,11 @@ mod <- function(a, b) {
 }
 
 
-#' @concept convenience
-#' @rdname rem_mod
+#' Remainder operator, for Insight Maker models
+#'
+#' @inheritParams rem
+#' @returns Remainder
+#' @noRd
 `%REM%` <- function(a, b) {
   rem(a, b)
 }

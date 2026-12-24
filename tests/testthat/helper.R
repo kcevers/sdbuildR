@@ -853,7 +853,8 @@ ready_julia <- function() {
 # Julia function it dispatches to. Literal arguments are used throughout so no
 # variable binding into Julia is required.
 expect_r_julia_equal <- function(expr, tolerance = 1e-9, var_names = character(0)) {
-  r_val <- eval(parse(text = expr), envir = globalenv())
+  # In sdbuildR's namespace, as in simulate(): not all helpers are exported
+  r_val <- eval(parse(text = expr), envir = asNamespace("sdbuildR"))
   jl_code <- decode_unicode(convert_equations_julia("aux", "z", expr, var_names))
   # JuliaConnectoR returns a BitArray (e.g. from .&) as a proxy, an Array{Bool}
   # as a logical vector
