@@ -95,6 +95,11 @@
 * `clean_name()` no longer produces names containing periods (e.g. `x_1_1.1`)
   and uses the smallest free suffix (`x_2`).
 
+* Custom functions can define variables in their body, e.g.
+  `custom_func(sfm, f, eqn = "function(x, y) { z <- x * y; z + 1 }")`.
+  `simulate()` stopped with "Undefined variable reference(s)" for such
+  variables, and for loop variables and the arguments of inner functions.
+
 * Non-negative stocks (`sim_settings(keep_nonnegative_stock = TRUE)`) failed in R
   ("object 'init' not found") and oscillated instead of staying at zero in Julia.
   Both backends now use the same rule: a step that would take the stock below

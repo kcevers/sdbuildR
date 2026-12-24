@@ -99,43 +99,58 @@ circularity <- function(g) {
 }
 
 
-#' Find newly defined variables in equation
+#' Find names an expression reads but doesn't define
 #'
-#' @param eqn Equation
+#' Like `all.names(functions = FALSE)`, but leaves out names that the expression
+#' itself defines: assigned variables, loop variables and function arguments. A
+#' name that is read before it is assigned is kept (e.g. `S` in `S <- S * 2`).
 #'
-#' @returns Vector of newly defined variables
+#' @param expr Parsed expression
+#'
+#' @returns Character vector of names
 #' @noRd
-find_newly_defined_var <- function(eqn) {
-  # For each =, find preceding \n and next =
-  newlines <- unique(c(
-    1, stringr::str_locate_all(eqn, "\\n")[[1]][, "start"],
-    nchar(eqn)
-  ))
-  assignment <- stringr::str_locate_all(eqn, "=")[[1]]
-
-  # Exclude <- & \n in comments and strings
-  seq_quot <- get_seq_exclude(eqn, var_names = NULL, type = "quot")
-
-  assignment <- assignment[!(assignment[, "start"] %in% seq_quot), , drop = FALSE]
-  newlines <- newlines[!(newlines %in% seq_quot)]
-
-  new_var <- c()
-  if (nrow(assignment) > 0 && length(newlines) > 0) {
-    # Find preceding newline before assignment
-    start_idxs <- vapply(assignment[, "start"], function(idx) {
-      idxs_newline <- which(newlines <= idx)
-      newlines[idxs_newline[length(idxs_newline)]] # select last newline before assignment
-    }, numeric(1))
-
-    # Isolate defined variables
-    new_var <- lapply(seq_len(nrow(assignment)), function(i) {
-      # Extract equation indices
-      trimws(stringr::str_sub(eqn, start_idxs[i], assignment[i, "start"] - 1))
-    })
-    new_var <- unlist(new_var)
+find_free_names <- function(expr) {
+  # Most equations define nothing, so avoid the slower walk
+  defining <- c("<-", "=", "for", "function")
+  if (!any(defining %in% all.names(expr))) {
+    return(all.names(expr, functions = FALSE, unique = TRUE))
   }
 
-  return(new_var)
+  free <- character(0)
+
+  # Visits x in order of evaluation; returns the names defined after it
+  walk <- function(x, defined) {
+    if (is.symbol(x)) {
+      free <<- c(free, setdiff(as.character(x), c(defined, "")))
+    } else if (is.expression(x)) {
+      for (el in as.list(x)) defined <- walk(el, defined)
+    } else if (is.call(x)) {
+      fn <- if (is.symbol(x[[1]])) as.character(x[[1]]) else ""
+
+      if (fn == "function") {
+        # Names defined inside a function don't exist outside it
+        walk(x[[3]], c(defined, names(x[[2]])))
+      } else if (fn %in% c("<-", "=") && is.symbol(x[[2]])) {
+        defined <- c(walk(x[[3]], defined), as.character(x[[2]]))
+      } else if (fn == "for") {
+        defined <- c(walk(x[[3]], defined), as.character(x[[2]]))
+        defined <- walk(x[[4]], defined)
+      } else {
+        # A function's name is not a variable
+        args <- if (fn == "") as.list(x) else as.list(x)[-1]
+        for (i in seq_along(args)) {
+          # Skip empty arguments, as in x[1, ]
+          if (!identical(args[[i]], quote(expr = ))) {
+            defined <- walk(args[[i]], defined)
+          }
+        }
+      }
+    }
+    defined
+  }
+  walk(expr, character(0))
+
+  unique(free)
 }
 
 
@@ -305,15 +320,9 @@ reverse_dep <- function(dep) {
       next
     }
 
-    # Omit variables that are defined in the expression itself. Most equations
-    # do not contain assignments, so avoid the more expensive local scan unless
-    # it can matter.
-    new_var <- if (grepl("=", eqn, fixed = TRUE)) {
-      find_newly_defined_var(eqn)
-    } else {
-      character(0)
-    }
-    d <- setdiff(all.names(expr, functions = FALSE, unique = TRUE), new_var)
+    # Omit variables that are defined in the expression itself
+    d <- find_free_names(expr)
+    new_var <- setdiff(all.names(expr, functions = FALSE, unique = TRUE), d)
 
     if (only_model_var) {
       all_d <- setdiff(all.names(expr, functions = TRUE, unique = TRUE), new_var)

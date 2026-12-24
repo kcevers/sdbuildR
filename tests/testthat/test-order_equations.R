@@ -287,3 +287,20 @@ test_that("dependencies() backward compat: strings still work for name", {
   expect_equal(length(deps), 1L)
   expect_true("susceptible" %in% names(deps))
 })
+
+test_that("find_free_names() leaves out names the expression defines", {
+  free <- function(eqn) find_free_names(parse(text = eqn))
+
+  expect_equal(free("a * b + a"), c("a", "b"))
+  expect_equal(free("{ z <- a; z + b }"), c("a", "b"))
+  expect_equal(free("{ a -> z; z + b }"), c("a", "b"))
+  expect_equal(free("function(x) x * a"), "a")
+  expect_equal(free("for (i in 1:n) i * a"), c("n", "a"))
+
+  # Read before it is assigned, or defined only inside a function
+  expect_equal(free("{ a <- a * 2; a }"), "a")
+  expect_equal(free("{ f <- function(x) x; x }"), "x")
+
+  # Named and empty arguments
+  expect_equal(free("{ z <- m[1, ]; max(z, na.rm = a) }"), c("m", "a"))
+})

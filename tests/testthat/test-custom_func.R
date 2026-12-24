@@ -212,3 +212,23 @@ test_that("c() calls still return character vectors", {
   expect_equal(nrow(df), 2)
   expect_equal(df[["eqn"]], c("1", "2"))
 })
+
+test_that("custom functions can define variables inside their body", {
+  run <- function(eqn) {
+    sfm <- stockflow() |>
+      stock(S, eqn = 1) |>
+      custom_func(f, eqn = !!eqn) |>
+      flow(inflow, eqn = "f(S, 2)", to = S) |>
+      sim_settings(stop = 1, dt = 0.1)
+    simulate(sfm)[["df"]]
+  }
+
+  expected <- run("function(x, y) x * y + 1")
+  expect_equal(run("function(x, y) { z <- x * y; z + 1 }"), expected)
+  expect_equal(run("function(x, y) { z = x * y; z + 1 }"), expected)
+  expect_equal(run("function(x, y) { z <- 1; for (i in 1:2) z <- z + x * y / 2; z }"), expected)
+  expect_equal(run("function(x, y) { g <- function(u) u * y; g(x) + 1 }"), expected)
+
+  # A name that is defined nowhere is still reported
+  expect_error(run("function(x, y) { z <- x * not_defined; z }"), "Undefined variable")
+})
