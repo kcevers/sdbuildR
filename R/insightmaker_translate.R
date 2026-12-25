@@ -204,9 +204,7 @@ im_code <- function(x, e, used = TRUE) {
     "{" = im_statements(args, e, used),
     "if" = as.call(c(
       as.name("if"), im_condition(code(1L)), im_code(args[[2L]], e, used),
-      if (length(args) == 3L) im_code(args[[3L]], e, used) else if (used) quote({
-        0
-      })
+      if (length(args) == 3L) im_code(args[[3L]], e, used) else if (used) call("{", 0)
     )),
     "for" = ,
     "while" = im_loop(head, args, e, used),

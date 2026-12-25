@@ -564,7 +564,10 @@ test_that("numbers keep all their digits", {
   expect_equal(number_to_code(1e-20), "1e-20")
   expect_equal(number_to_code(1e300), "1e+300")
 
-  for (x in c(pi, 1 / 3, 0.1 + 0.2, exp(-30), 2^60, 100 / 7)) {
+  # As text, as R on macOS does not read all digits of large numbers
+  expect_equal(number_to_code(2^60), "1152921504606846976.0")
+
+  for (x in c(pi, 1 / 3, 0.1 + 0.2, exp(-30), 100 / 7)) {
     expect_identical(as.numeric(number_to_code(x)), x)
   }
   # In Julia equations, numbers were rounded to 7 digits
