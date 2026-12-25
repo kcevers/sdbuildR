@@ -568,9 +568,6 @@ latex_node <- function(node, env, ctx = "default") {
       emit(args[[2L]], "frac"), "} \\right\\rfloor"
     ))
   }
-  if (n == 2L && fname == "%REM%") {
-    return(paste0("\\operatorname{rem}", latex_paren(args_tex(args))))
-  }
   if (n == 2L && fname == ":") {
     return(paste0(emit(args[[1L]]), ", \\ldots, ", emit(args[[2L]])))
   }

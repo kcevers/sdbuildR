@@ -327,7 +327,7 @@ detect_undefined_var <- function(object) {
   possible_func <- c(
     func_names,
     gf_names,
-    syntax_julia[["syntax_df"]][["R_first_iter"]],
+    syntax_julia[["R"]],
     unlist(P),
     "pi", "letters", "LETTERS",
     "month.abb", "month.name"

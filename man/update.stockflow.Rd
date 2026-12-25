@@ -70,6 +70,8 @@ ignored.}
 Optional columns for all types: 'label', 'doc', 'non_negative'
 Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
 
+'xpts' and 'ypts' are list columns with a numeric vector for each row, or text such as "0, 5, 10".
+
 Columns not applicable to a variable type should be set to NA. See Examples for a complete demonstration.}
 }
 \value{
@@ -79,7 +81,7 @@ A stock-and-flow model object of class \code{\link{stockflow}}
 Add or change variables in a stock-and-flow model. Variables may be stocks, flows, constants, auxiliaries, or graphical functions. When creating new variables, only "name", "type", and "eqn" (initial value for stocks) are required. When modifying existing variables, only "name" is required to identify the variable to modify, and any other properties can be updated by including the corresponding arguments.
 }
 \section{Stocks}{
- Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows.
+ Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows. The equation of a stock is its initial value, which can depend on any other variable.
 
 The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
 }
@@ -91,7 +93,7 @@ The obligatory properties of a flow are "name", "type", "eqn", and either "from"
 }
 
 \section{Constants}{
- Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They can depend only on other constants.
+ Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They are computed once, at the start of the simulation. They can depend on any other variable, of which they use the value at the start.
 
 The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
 }
@@ -194,9 +196,8 @@ plot(sim)
 # Modify a variable - note that we no longer need to specify type
 sfm <- update(sfm, delta, eqn = .03, label = "DELTA")
 
-# To add and/or modify variables more quickly, pass a data.frame.
-# The data.frame is processed per row.
-# For instance, to create a logistic population growth model:
+# To add and/or modify variables more quickly, pass a data.frame with a row
+# for each variable. For instance, to create a logistic population growth model:
 df <- data.frame(
   type = c("stock", "flow", "flow", "constant", "constant"),
   name = c("X", "inflow", "outflow", "r", "K"),

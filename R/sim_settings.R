@@ -414,7 +414,7 @@ sim_settings <- function(object,
   }
 
   for (nm in c("start", "stop", "dt")) {
-    args[[nm]] <- replace_digits_with_floats(scientific_notation(args[[nm]]), NULL)
+    args[[nm]] <- number_to_code(args[[nm]])
   }
 
   args
@@ -480,7 +480,7 @@ sim_settings <- function(object,
     ))
   }
 
-  replace_digits_with_floats(scientific_notation(val), NULL)
+  number_to_code(val)
 }
 
 
@@ -513,9 +513,7 @@ sim_settings <- function(object,
       ">" = "Out-of-range: {.val {bad}}."
     ))
   }
-  vapply(vals, function(x) {
-    replace_digits_with_floats(scientific_notation(x), NULL)
-  }, character(1))
+  vapply(vals, number_to_code, character(1))
 }
 
 

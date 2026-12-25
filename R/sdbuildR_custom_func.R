@@ -1,29 +1,3 @@
-#' Round values half-up (as in Insight Maker)
-#'
-#' R rounds .5 to 0, whereas Insight Maker rounds .5 to 1. This function is the equivalent of Insight Maker's Round() function.
-#'
-#' @param x Value
-#' @param digits Number of digits; optional, defaults to 0
-#'
-#' @returns Rounded value
-#' @concept convenience
-#' @noRd
-#'
-#' @examples
-#' round_IM(.5) # 1
-#' round(.5) # 0
-#' round_IM(-0.5) # 0
-#' round(-0.5) # 0
-#' round_IM(1.5) # 2
-#' round(1.5) # 2
-round_IM <- function(x, digits = 0) {
-  ifelse(x %% 1 == 0.5 | x %% 1 == -0.5,
-    ceiling(x),
-    round(x, digits)
-  )
-}
-
-
 #' Logit function
 #'
 #' @param p Probability, numerical value between 0 and 1
@@ -73,14 +47,12 @@ rbool <- function(p) {
 }
 
 
-#' Generate random number from custom distribution
+#' Draw one of several values, each with its own probability
 #'
-#' Equivalent of RandDist() in Insight Maker
+#' @param a Vector of values to draw from
+#' @param b Vector with the probability of each value
 #'
-#' @param a Vector to draw sample from
-#' @param b Vector of probabilities
-#'
-#' @returns One sample from custom distribution
+#' @returns One of the values in `a`
 #' @concept convenience
 #' @export
 #'
@@ -88,88 +60,6 @@ rbool <- function(p) {
 #' rdist(c(1, 2, 3), c(.5, .25, .25))
 rdist <- function(a, b) {
   sample(a, size = 1, prob = b)
-}
-
-
-#' Find index of value in vector or string
-#'
-#' Equivalent of .IndexOf() in Insight Maker.
-#'
-#' @param haystack Vector or string to search through
-#' @param needle Value to search for
-#'
-#' @returns Index, integer
-#' @concept convenience
-#' @noRd
-#'
-#' @examples
-#' indexof(c("a", "b", "c"), "b") # 2
-#' indexof("haystack", "hay") # 1
-#' indexof("haystack", "m") # 0
-indexof <- function(haystack, needle) {
-  if (length(haystack) == 1 && is.character(haystack)) {
-    matches <- stringr::str_locate(haystack, stringr::fixed(needle))
-    positions <- unname(matches[, "start"][1]) # First match
-
-    if (!is.na(positions)) {
-      return(positions)
-    } else {
-      return(0) # Return 0 if there is no match
-    }
-  } else {
-    # Returns first occurrence of match, 0 if no match
-    result <- which(haystack == needle)
-    if (length(result) == 0) {
-      return(0) # Return 0 if the value is not found
-    } else {
-      return(result[1]) # Return the position of the first occurrence of the element
-    }
-  }
-}
-
-
-#' Length of vector or string
-#'
-#' Equivalent of .Length() in Insight Maker, which returns the number of elements when performed on a vector, but returns the number of characters when performed on a string
-#'
-#' @param x A vector or a string
-#'
-#' @returns The number of elements in x if x is a vector; the number of characters in x if x is a string
-#' @concept convenience
-#' @noRd
-#'
-#' @examples
-#' length_IM(c("a", "b", "c")) # 3
-#' length_IM("abcdef") # 6
-length_IM <- function(x) {
-  if (length(x) == 1 && is.character(x)) {
-    return(nchar(x, type = "chars", allowNA = TRUE, keepNA = TRUE))
-  } else {
-    return(length(x))
-  }
-}
-
-
-#' Check whether value is in vector or string
-#'
-#' Equivalent of .Contains() in Insight Maker.
-#'
-#' @param haystack Vector or string to search through
-#' @param needle Value to search for
-#'
-#' @returns Logical value
-#' @concept convenience
-#' @noRd
-#'
-#' @examples
-#' contains_IM(c("a", "b", "c"), "d") # FALSE
-#' contains_IM(c("abcdef"), "bc") # TRUE
-contains_IM <- function(haystack, needle) {
-  if (length(haystack) == 1 && is.character(haystack)) {
-    return(grepl(needle, haystack, fixed = TRUE))
-  } else {
-    return(needle %in% haystack)
-  }
 }
 
 
@@ -210,10 +100,10 @@ contains_IM <- function(haystack, needle) {
 #' plot(sim)
 #'
 ramp <- function(times, start, finish, height = 1) {
-  if (finish < start) {
+  if (finish <= start) {
     cli::cli_abort(c(
       "Invalid ramp parameters.",
-      "x" = "The {.arg finish} time cannot be before the {.arg start} time.",
+      "x" = "The {.arg finish} time must be after the {.arg start} time.",
       "i" = "To create a decreasing ramp, set {.arg height} to a negative value.",
       ">" = "Adjust {.arg finish} to be greater than {.arg start}, or use a negative {.arg height}."
     ))
@@ -459,7 +349,7 @@ step <- function(times, start, height = 1) {
     signal <- rbind(data.frame(times = times[length(times)], y = height), signal)
   }
 
-  if (start >= times[1]) {
+  if (start > times[1]) {
     signal <- rbind(data.frame(times = times[1], y = 0), signal)
   }
 
@@ -511,27 +401,24 @@ seasonal <- function(times, period = 1, shift = 0) {
 }
 
 
-#' Check whether x is less than zero
+#' Replace negative values by zero
 #'
-#' Check whether x is less than zero.
+#' Replace negative values by zero.
 #'
-#' @param x Value
+#' @param x Value or vector of values
 #'
-#' @returns x if x is greater than 0, 0 otherwise
+#' @returns `x`, with 0 for each negative value
 #' @concept internal
 #' @export
 #'
 #' @examples
 #' nonnegative(NA)
 #' nonnegative(-1)
+#' nonnegative(c(-1, 2))
 #'
 nonnegative <- function(x) {
-  # # Safe comparison to zero
-  # if (is.na(x)) {
-  #   return(x)
-  # } else {
-  return(max(c(0, x)))
-  # }
+  x[x < 0] <- 0
+  x
 }
 
 
@@ -577,16 +464,6 @@ rem <- function(a, b) {
 #' @rdname rem_mod
 mod <- function(a, b) {
   a %% b
-}
-
-
-#' Remainder operator, for Insight Maker models
-#'
-#' @inheritParams rem
-#' @returns Remainder
-#' @noRd
-`%REM%` <- function(a, b) {
-  rem(a, b)
 }
 
 

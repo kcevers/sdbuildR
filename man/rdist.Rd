@@ -2,20 +2,20 @@
 % Please edit documentation in R/sdbuildR_custom_func.R
 \name{rdist}
 \alias{rdist}
-\title{Generate random number from custom distribution}
+\title{Draw one of several values, each with its own probability}
 \usage{
 rdist(a, b)
 }
 \arguments{
-\item{a}{Vector to draw sample from}
+\item{a}{Vector of values to draw from}
 
-\item{b}{Vector of probabilities}
+\item{b}{Vector with the probability of each value}
 }
 \value{
-One sample from custom distribution
+One of the values in \code{a}
 }
 \description{
-Equivalent of RandDist() in Insight Maker
+Draw one of several values, each with its own probability
 }
 \examples{
 rdist(c(1, 2, 3), c(.5, .25, .25))

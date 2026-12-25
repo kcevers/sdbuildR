@@ -12,11 +12,17 @@
 #' pass `save_sims = TRUE` via `...` in [ensemble()].
 #' Note that returning individual simulations can consume a lot of memory for large ensembles.
 #'
-#' For simulations in Julia, the ensemble runs on one thread by default. To run
-#' simulations in parallel, start Julia with more threads, e.g.
-#' `use_julia(nthreads = 4)`, and leave some of your computer's cores free for
-#' other work. For simulations in R, use [future::plan()] to control parallel
-#' execution.
+#' In R, methods with a fixed step size (`"euler"`, the default, `"rk2"` and
+#' `"rk4"`) run all simulations at once, which is much faster than one after the
+#' other. Equations for which this is not possible, e.g. with `sum()` or a custom
+#' function with a loop, are computed for each simulation in turn. Other methods
+#' run each simulation separately. To run these in parallel, set a
+#' [future::plan()]. With a fixed step size, this only makes a difference for more
+#' than 500 simulations.
+#'
+#' In Julia, the ensemble runs on one thread by default. To run simulations in
+#' parallel, start Julia with more threads, e.g. `use_julia(nthreads = 4)`, and
+#' leave some of your computer's cores free for other work.
 #'
 #' To create a reproducible ensemble simulation, set a seed using [sim_settings()].
 #'
@@ -100,9 +106,10 @@
 #'    data.frame with the initial values of the stocks used in the ensemble.}
 #'  \item{constants}{List with df (if save_sims = TRUE) and summary,
 #'    containing data.frame with the constant parameters used in the ensemble.}
-#'  \item{script}{Script used for the ensemble simulation. In R, one script
-#'    per condition; if the ensemble failed, the script of the condition that
-#'    failed. In Julia, the code of the model, which all conditions share.}
+#'  \item{script}{Code used for the ensemble simulation. In R, the code that
+#'    runs all simulations at once or, if they run separately, one script per
+#'    condition. If the ensemble failed, the script of the condition that failed.
+#'    In Julia, the code of the model, which all conditions share.}
 #'  \item{duration}{Duration of the simulation in seconds.}
 #'  \item{...}{Other parameters passed to ensemble}
 #'  }
@@ -112,7 +119,6 @@
 #'   [future::plan()]
 #'
 #' @examples
-#' # Ensemble simulation in R (no parallelization)
 #' # Load example model
 #' sfm <- stockflow("predator_prey")
 #'
@@ -145,13 +151,9 @@
 #' # with darker individual trajectories
 #' plot(sims, central = "none", which = "sims", alpha = 0.7)
 #'
-#' # We can speed up ensemble simulations using parallelization
-#' future::plan(future::multisession, workers = 2)
-#' sims <- ensemble(sfm, n = 25, save_sims = TRUE)
-#'
 #' # Ensembles can also be run with exact values for the initial conditions
 #' # and parameters. Below, we vary the initial values of the predator and the
-#' # birth rate of the predators (delta). We generate a hundred samples per
+#' # birth rate of the predators (delta). We generate fifty samples per
 #' # condition. By default, the parameters are crossed, meaning that all
 #' # combinations of the parameters are run.
 #' sims <- ensemble(sfm,
@@ -178,6 +180,11 @@
 #'   )
 #' )
 #' plot(sims, nrows = 3)
+#'
+#' # Methods that adapt their step size run each simulation separately, which
+#' # can be done in parallel
+#' future::plan(future::multisession, workers = 2)
+#' sims <- ensemble(sfm, n = 25, method = "lsoda")
 #'
 #' # Stop parallelization after use
 #' future::plan(future::sequential)
@@ -231,8 +238,8 @@ ensemble <- function(object,
   vars <- output_args[["vars"]]
 
   # Read effective summary choices from the model (object defaults, overridden by
-  # any central/spread/quantiles supplied above) and resolve them to the internal
-  # statistic catalog.
+  # any central/spread/quantiles supplied above) and resolve them to the
+  # statistics to compute.
   central <- object[["sim_settings"]][["central"]]
   spread <- object[["sim_settings"]][["spread"]]
   quantiles <- object[["sim_settings"]][["quantiles"]]
@@ -312,15 +319,15 @@ ensemble <- function(object,
 
 #' Resolve `central`/`spread` choices to internal summary statistics
 #'
-#' Maps the user-facing `central` and `spread` keywords to the subset of the
-#' `ensemble_stat_funs` catalog to compute. `"range"` expands to `min` + `max`;
+#' Maps the user-facing `central` and `spread` keywords to the subset of
+#' `.ensemble_stats` to compute. `"range"` expands to `min` + `max`;
 #' `"quantile"` is reported via `want_quantile` (handled via the `quantiles`
-#' argument, not as a catalog statistic). `missing_count` is always included.
+#' argument). `missing_count` is always included.
 #'
 #' @param central Canonicalised character vector (mean/median/none).
 #' @param spread Canonicalised character vector (quantile/sd/range/none).
-#' @returns List with `summary_stats` (character vector in catalog order) and
-#'   `want_quantile` (logical).
+#' @returns List with `summary_stats` (character vector, in the order of
+#'   `.ensemble_stats`) and `want_quantile` (logical).
 #' @noRd
 resolve_ensemble_stats <- function(central, spread) {
   central <- setdiff(central, "none")
@@ -330,12 +337,8 @@ resolve_ensemble_stats <- function(central, spread) {
   if ("sd" %in% spread) spread_stats <- c(spread_stats, "sd")
   if ("range" %in% spread) spread_stats <- c(spread_stats, "min", "max")
 
-  stats <- unique(c(central, spread_stats, "missing_count"))
-  # Order by catalog for consistency between the R and Julia backends.
-  stats <- intersect(names(ensemble_stat_funs()), stats)
-
   list(
-    summary_stats = stats,
+    summary_stats = intersect(.ensemble_stats, c(central, spread_stats, "missing_count")),
     want_quantile = "quantile" %in% spread
   )
 }

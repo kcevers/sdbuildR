@@ -138,7 +138,7 @@ sims <- ensemble(sfm_ens, n = 100)
 plot(sims)
 ```
 
-Ensemble simulations can be run in parallel in R for speed, or in Julia for even faster performance.
+By default, R runs all simulations of an ensemble at once, so that a hundred simulations often take little longer than one. For large models, ensembles run even faster in Julia.
 
 See the [Ensemble](https://kcevers.github.io/sdbuildR/articles/ensemble.html) vignette for more, including varying multiple parameters, parallel execution, and accessing simulation data.
 

@@ -2,22 +2,23 @@
 % Please edit documentation in R/sdbuildR_custom_func.R
 \name{nonnegative}
 \alias{nonnegative}
-\title{Check whether x is less than zero}
+\title{Replace negative values by zero}
 \usage{
 nonnegative(x)
 }
 \arguments{
-\item{x}{Value}
+\item{x}{Value or vector of values}
 }
 \value{
-x if x is greater than 0, 0 otherwise
+\code{x}, with 0 for each negative value
 }
 \description{
-Check whether x is less than zero.
+Replace negative values by zero.
 }
 \examples{
 nonnegative(NA)
 nonnegative(-1)
+nonnegative(c(-1, 2))
 
 }
 \concept{internal}

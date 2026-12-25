@@ -21,7 +21,7 @@ test_that("unary minus and comparisons translate", {
   expect_equal(convert_eqn_ast_julia("a == b", vnames), "a .== b")
 })
 
-test_that("known functions map and broadcast per syntax_df", {
+test_that("known functions map and broadcast as in syntax_julia", {
   vnames <- julia_ast_vnames()
 
   expect_equal(convert_eqn_ast_julia("exp(-x)", vnames), "exp.(-x)")
@@ -60,14 +60,39 @@ test_that("ranges, indexing and special operators translate", {
   vnames <- julia_ast_vnames()
 
   expect_equal(convert_eqn_ast_julia("a:b", vnames), "a:b")
-  expect_equal(convert_eqn_ast_julia("1:n", vnames), "1:n") # integer range bound
+  expect_equal(convert_eqn_ast_julia("2:10", vnames), "2:10") # whole numbers
+  expect_equal(convert_eqn_ast_julia("1:n", vnames), "1:trunc(Int, n)")
+  # R does the range first: (1:3) * 2
+  expect_equal(convert_eqn_ast_julia("1:3 * 2", vnames), "(1:3) .* 2.0")
   expect_equal(convert_eqn_ast_julia("v[1]", vnames), "v[1]") # integer index (not v[1.0])
   expect_equal(convert_eqn_ast_julia("v[i]", vnames), "v[i]")
   expect_equal(convert_eqn_ast_julia("a %/% b", vnames), "(a .\\u2298 b)")
   expect_equal(convert_eqn_ast_julia("a %% b", vnames), "(a .\\u2295 b)")
-  expect_equal(convert_eqn_ast_julia("a %REM% b", vnames), "(a .% b)")
   expect_equal(convert_eqn_ast_julia("a %in% b", vnames), "in(b).(a)")
   expect_equal(convert_eqn_ast_julia("a %*% b", vnames), "(a * b)")
+})
+
+test_that("positions are whole numbers, which Julia needs", {
+  conv <- function(eqn) convert_eqn_ast_julia(eqn, julia_ast_vnames())
+  expect_equal(conv("v[[2]]"), "v[2]")
+  expect_equal(conv("v[[n]]"), "v[trunc(Int, n)]")
+  expect_equal(conv("v[[i + 1]]"), "v[trunc(Int, i .+ 1.0)]")
+  expect_equal(conv("v[[length(v)]]"), "v[length(v)]")
+  expect_equal(conv("v[n - 1]"), "v[trunc.(Int, n .- 1.0)]")
+  expect_equal(conv("v[2:n]"), "v[2:trunc(Int, n)]")
+  expect_equal(conv("v[c(1, n)]"), "v[[1, trunc(Int, n)]]")
+  # A condition is not a position
+  expect_equal(conv("v[v > 2]"), "v[v .> 2.0]")
+})
+
+test_that("functions written in place, sapply() and lists translate", {
+  conv <- function(eqn) convert_eqn_ast_julia(eqn, julia_ast_vnames())
+  expect_equal(conv("(function(x) x + 1)(2)"), "((x) -> begin\n    x .+ 1.0\nend)(2.0)")
+  expect_equal(conv("sapply(v, function(x) x + 1)"), "map((x) -> begin\n    x .+ 1.0\nend, v)")
+  expect_equal(conv("Filter(function(x) x > 1, v)"), "filter((x) -> begin\n    x .> 1.0\nend, v)")
+  expect_equal(conv("list(1, c(2, 3))"), "[1.0, [2.0, 3.0]]")
+  expect_equal(conv("stop(\"no\")"), "error(\"no\")")
+  expect_equal(conv("rem(a, b) + mod(a, b)"), "rem.(a, b) .+ mod.(a, b)")
 })
 
 test_that("operators keep R's grouping where Julia's order of operations differs", {
@@ -145,7 +170,7 @@ test_that("control flow and function definitions translate", {
   )
   expect_equal(
     convert_eqn_ast_julia("for (i in 1:n) { s <- s + i }", c(vnames, "s")),
-    "for i in 1:n\n    s = s .+ i\nend"
+    "for i in 1:trunc(Int, n)\n    s = s .+ i\nend"
   )
   expect_equal(
     convert_eqn_ast_julia("while (x > 1) { x <- x / 2 }", vnames),
@@ -170,11 +195,11 @@ test_that("unsupported constructs give an error that names them", {
   unsupported("a %o% b", "`%o%` is not supported")
   unsupported("a ~ b", "`~` is not supported")
   unsupported("(f)(x)", "`\\(f\\)` is not supported")
-  unsupported("(function(x) { x })(2)", "`\\(function\\(x\\) \\{")
   unsupported("f <- function(...) 1", "`...` argument")
   unsupported("f <- function(a = 1, x) x", "default value must come after")
   unsupported("x[TRUE]", "Logical indices")
   unsupported("v[1.5]", "not whole numbers")
+  unsupported("v[[\"a\"]]", "Names as indices")
   unsupported("sum(x, na.rm = TRUE)", "na.rm")
 
   # Through the model's translation, the error names the variable
@@ -196,7 +221,7 @@ test_that("non-finite and missing literals translate", {
   expect_equal(convert_eqn_ast_julia("NA", vnames), "missing")
   expect_equal(convert_eqn_ast_julia("NULL", vnames), "nothing")
   expect_equal(convert_eqn_ast_julia("c(NULL, NA)", vnames), "[nothing, missing]")
-  expect_equal(convert_eqn_ast_julia("c(T, F, TRUE, FALSE)", vnames), "[true, false, true, false]")
+  expect_equal(convert_eqn_ast_julia("c(T, F, TRUE, FALSE)", vnames), "[true; false; true; false]")
 })
 
 test_that("every equation of every template translates to Julia", {

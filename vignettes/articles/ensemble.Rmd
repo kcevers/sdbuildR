@@ -218,26 +218,30 @@ plot(sims, central = "none", spread = "range")
 
 ### Computational efficiency
 
-#### Parallel simulations (R)
+#### Ensemble simulations (R)
 
-By default, R ensemble simulations run sequentially. To run simulations in parallel, use the `future` package to control parallel execution:
+With the default method `"euler"`, as well as `"rk2"` and `"rk4"`, all simulations of an ensemble run at once: each stock, flow and auxiliary has one value per simulation. This is much faster than running one simulation after the other. A hundred simulations often take little longer than a single one.
+
+Some equations cannot be computed for all simulations at once, such as those with `sum()`, `sample()`, or a custom function with a loop. These are computed for each simulation in turn, which takes longer. If your ensemble is slower than expected, look for `.one_by_one()` in the code of the model, which is printed by `cat(sims$script)`. Rewriting only those equations, for example `a + b` instead of `sum(a, b)`, is enough.
+
+Other methods, such as `"lsoda"`, adapt their step size, and run each simulation separately. To run these simulations in parallel, use the `future` package:
 
 ```{r, eval=FALSE}
 # Set up parallel execution with 4 workers
 future::plan(future::multisession, workers = 4)
 
 # Run 100 simulations in parallel
-sims <- ensemble(sfm, n = 100)
+sims <- ensemble(sfm, n = 100, method = "lsoda")
 
 # Restore sequential execution
 future::plan(future::sequential)
 ```
 
-The `workers` argument specifies how many parallel processes to use; adjust this based on your system's capabilities. On Windows, `multisession` is the recommended backend. On POSIX systems (Linux, macOS), you can also use `multicore` for potentially better performance, though `multisession` will work on those systems as well. 
+The `workers` argument specifies how many parallel processes to use; adjust this based on your system's capabilities. On Windows, `multisession` is the recommended backend. On POSIX systems (Linux, macOS), you can also use `multicore` for potentially better performance, though `multisession` will work on those systems as well. Parallel execution also speeds up ensembles with a fixed step size, but only with more than 500 simulations.
 
 #### Ensemble simulations (Julia)
 
-Ensemble simulations can also be run in Julia, which is typically faster than R for large simulations. To use the Julia backend, first follow the instructions in the [Julia setup vignette](https://kcevers.github.io/sdbuildR/articles/julia-setup.html) to install and set up the Julia environment for sdbuildR.
+Ensemble simulations can also be run in Julia. For most models with a fixed step size, R is about as fast. Julia is faster for models with many or complicated equations, for equations that R computes for each simulation in turn, and for methods that adapt their step size. To use the Julia backend, first follow the instructions in the [Julia setup vignette](https://kcevers.github.io/sdbuildR/articles/julia-setup.html) to install and set up the Julia environment for sdbuildR.
 
 Activate the Julia environment for sdbuildR:
 

@@ -1,78 +1,83 @@
-#' Registry of supported ensemble summary statistics
-#'
-#' Single source of truth for the named summary statistics that [ensemble()] can
-#' compute. The names (in this order) define the column order of the summary
-#' output. The user-facing `central`/`spread` choices in [ensemble()] resolve to
-#' a subset of these via `resolve_ensemble_stats()`. The Julia backend mirrors
-#' this catalog (see `STATISTICS` in src/run.jl of SystemDynamicsBuildR.jl).
-#'
-#' @noRd
-ensemble_stat_funs <- function() {
-  list(
-    mean          = function(v) mean(v, na.rm = TRUE),
-    median        = function(v) stats::median(v, na.rm = TRUE),
-    sd            = function(v) stats::sd(v, na.rm = TRUE),
-    min           = function(v) min(v, na.rm = TRUE),
-    max           = function(v) max(v, na.rm = TRUE),
-    missing_count = function(v) sum(is.na(v))
-  )
-}
-
-
-#' Compute summary stats for a numeric vector
-#'
-#' @param vals Numeric vector.
-#' @param stats Character vector of summary statistic names (subset of
-#'   `names(ensemble_stat_funs())`), in catalog order.
-#' @param quantiles Numeric vector of quantile probabilities.
-#' @param q_names Character vector of quantile column names.
-#' @returns Named list of summary statistics.
-#' @noRd
-ensemble_summary_stats <- function(vals, stats, quantiles, q_names) {
-  c(
-    lapply(ensemble_stat_funs()[stats], function(f) f(vals)),
-    stats::setNames(
-      lapply(quantiles, function(q) {
-        stats::quantile(vals, probs = q, na.rm = TRUE, names = FALSE)
-      }),
-      q_names
-    )
-  )
-}
+# Summary statistics that ensemble() can compute, in the order of their columns.
+# The choices for `central` and `spread` become some of these (see
+# resolve_ensemble_stats()). The Julia backend has the same ones (see
+# `STATISTICS` in src/run.jl of SystemDynamicsBuildR.jl).
+.ensemble_stats <- c("mean", "median", "sd", "min", "max", "missing_count")
 
 
 #' Summarize a long data frame by groups
 #'
-#' Groups `df` by the columns in `by` and computes summary stats on the `value`
-#' column using data.table. `keyby` returns the rows sorted by the grouping keys
-#' (matching the previous base-R ordering), and `ensemble_summary_stats()`
-#' returns a named list per group that data.table expands into the columns
-#' `c(by, stats, q_names)`, in that order.
+#' Sorts the values of each group once. The median, range and quantiles are then
+#' the values at known positions, which is much faster than computing them for
+#' one group at a time.
 #'
 #' @param df Data frame (or data.table) with a `value` column and the grouping columns.
 #' @param by Character vector of grouping column names.
-#' @param stats Character vector of summary statistic names, in catalog order.
+#' @param stats Character vector of summary statistics (see `.ensemble_stats`).
 #' @param quantiles Numeric vector of quantile probabilities.
 #' @param q_names Character vector of quantile column names.
-#' @returns Data frame of summary statistics.
-#' @importFrom data.table .SD
+#' @returns Data frame with the columns `c(by, stats, q_names)`, sorted by `by`.
+#' @importFrom data.table .N
+#' @importFrom stats sd
 #' @noRd
 summarise_by <- function(df, by, stats, quantiles, q_names) {
-  if (nrow(df) == 0L) {
-    empty <- data.frame(matrix(
-      ncol = length(by) + length(stats) + length(q_names),
-      nrow = 0L
-    ))
-    names(empty) <- c(by, stats, q_names)
-    return(empty)
+  value <- is_missing <- NULL # columns of `dt`
+  dt <- data.table::as.data.table(df)[, c(by, "value"), with = FALSE]
+  data.table::set(dt, j = "is_missing", value = is.na(dt[["value"]]))
+  data.table::setorderv(dt, c(by, "value"), na.last = TRUE)
+
+  # data.table has fast versions of these functions, but only for `sd()` without
+  # `stats::`
+  out <- as.data.frame(dt[, list(
+    n = .N, missing_count = sum(is_missing),
+    mean = mean(value, na.rm = TRUE), sd = sd(value, na.rm = TRUE)
+  ), by = by])
+
+  # The row of the first value of each group, and how many rows further the last
+  # value is. In a group with only missing values, both are the first.
+  first <- cumsum(out[["n"]]) - out[["n"]] + 1
+  last <- pmax(out[["n"]] - out[["missing_count"]] - 1, 0)
+  sorted <- dt[["value"]]
+  quantile_at <- function(p) {
+    # Between two values, interpolate as stats::quantile() does
+    low <- sorted[first + floor(last * p)]
+    high <- sorted[first + ceiling(last * p)]
+    weight <- last * p - floor(last * p)
+    ifelse(weight == 0 | low == high, low, (1 - weight) * low + weight * high)
   }
-  dt <- data.table::as.data.table(df)
-  # `.SDcols = "value"` keeps `.SD` to the single value column per group, so we
-  # avoid a bare `value` symbol (which would be an R CMD check NOTE).
-  out <- dt[, ensemble_summary_stats(.SD[[1L]], stats, quantiles, q_names),
-    keyby = by, .SDcols = "value"
-  ]
-  as.data.frame(out)
+  out[c("min", "median", "max", q_names)] <- lapply(c(0, 0.5, 1, quantiles), quantile_at)
+  out[c(by, stats, q_names)]
+}
+
+
+#' Run code with a progress bar
+#'
+#' @param steps Number of steps.
+#' @param run Function to run. Its argument is the function to call after each
+#'   step.
+#' @param quiet Logical; if TRUE, show no progress bar.
+#' @param handler A progressr progression handler.
+#' @returns What `run` returns.
+#' @noRd
+with_progress_bar <- function(steps, run, quiet, handler = progressr::handler_cli()) {
+  run_with_progress <- function() {
+    progress <- progressr::progressor(
+      steps = steps,
+      label = "Simulations",
+      enable = !quiet
+    )
+    run(progress)
+  }
+
+  if (quiet) {
+    progressr::without_progress(run_with_progress())
+  } else {
+    progressr::with_progress(
+      run_with_progress(),
+      handlers = handler,
+      enable = TRUE
+    )
+  }
 }
 
 
@@ -80,11 +85,10 @@ summarise_by <- function(df, by, stats, quantiles, q_names) {
 #'
 #' @param X List to iterate over.
 #' @param FUN Function to apply to each element of `X`.
-#' @param quiet Logical; if TRUE, suppress progress output.
 #' @param apply_fun Apply function, e.g. [lapply()] or
 #'   [future.apply::future_lapply()].
-#' @param handler A progressr progression handler.
 #' @param ... Additional arguments passed to `apply_fun`.
+#' @inheritParams with_progress_bar
 #' @returns A list, as in [lapply()].
 #' @noRd
 progressr_lapply <- function(X, FUN, quiet, apply_fun = lapply,
@@ -93,37 +97,21 @@ progressr_lapply <- function(X, FUN, quiet, apply_fun = lapply,
     return(apply_fun(X, FUN, ...))
   }
 
-  run <- function() {
-    progress <- progressr::progressor(
-      steps = length(X),
-      label = "Simulations",
-      enable = !quiet
-    )
-
+  with_progress_bar(length(X), quiet = quiet, handler = handler, run = function(progress) {
     apply_fun(X, function(x) {
       out <- FUN(x)
       progress()
       out
     }, ...)
-  }
-
-  if (quiet) {
-    progressr::without_progress(run())
-  } else {
-    progressr::with_progress(
-      run(),
-      handlers = handler,
-      enable = TRUE
-    )
-  }
+  })
 }
 
 
 #' Run ensemble simulation in R
 #'
-#' Called by [ensemble()] when language is R. Runs multiple simulations using
-#' `simulate()`, optionally in parallel via `future.apply::future_lapply()` when
-#' an active `future::plan()` has multiple workers.
+#' Called by [ensemble()] when language is R. With a method that takes fixed
+#' steps, runs all simulations at once (see ensemble_vectorized.R), and otherwise
+#' separately.
 #'
 #' @inheritParams ensemble
 #' @param n_conditions Integer; number of conditions.
@@ -134,144 +122,44 @@ progressr_lapply <- function(X, FUN, quiet, apply_fun = lapply,
 ensemble_r <- function(object, n, save_sims, conditions, cross,
                        quantiles, summary_stats, only_stocks, vars = NULL,
                        quiet, n_conditions, total_sims) {
-  # Find seed if specified
-  has_seed <- !is.null(object[["sim_settings"]][["seed"]])
-  if (has_seed) {
-    # withr::local_seed(seed_nr)
-    seed_nr <- as.numeric(object[["sim_settings"]][["seed"]])
-  } else {
-    seed_nr <- TRUE
-  }
-
   start_t <- Sys.time()
 
-  # Build conditions grid
-  cond_grid <- ensemble_grid(conditions, cross)
-  cond_matrix <- if (!is.null(cond_grid)) cbind(condition = seq_len(nrow(cond_grid)), cond_grid)
-
-  # Use parallel apply only if the user configured an active future plan with
-  # more than one worker.
-  use_par <- future::nbrOfWorkers() > 1L
-  apply_fun <- if (use_par) future.apply::future_lapply else lapply
-
-  # --- Pre-compile scripts (avoids redundant compile() per simulation) --------
-  # Compile the base model once to populate the assembly cache
-  base_compiled <- compile(object, only_stocks = only_stocks, vars = vars)
-  object <- base_compiled$object
-
-  if (is.null(cond_grid)) {
-    # No conditions: one script for all runs
-    scripts <- list(base_compiled$script)
-  } else {
-    # With conditions: one script per condition
-    # Starting from the cached object so only invalidated parts (static) rebuild
-    scripts <- vector("list", n_conditions)
-    for (j_idx in seq_len(n_conditions)) {
-      obj_mod <- object
-      for (nm in names(cond_grid)) {
-        val <- cond_grid[j_idx, nm]
-        obj_mod <- update(obj_mod, !!nm, eqn = !!val)
-      }
-      compiled <- compile(obj_mod, only_stocks = only_stocks, vars = vars)
-      scripts[[j_idx]] <- compiled$script
-    }
-  }
-
-  # Parse once per condition to avoid parse() overhead per simulation run
-  parsed_scripts <- lapply(scripts, function(script) parse(text = script))
-
-  # Build task list: list of (condition, sim) pairs
-  tasks <- vector("list", total_sims)
-  idx <- 0L
-  for (j_idx in seq_len(n_conditions)) {
-    for (i_idx in seq_len(n)) {
-      idx <- idx + 1L
-      tasks[[idx]] <- list(condition = j_idx, sim = i_idx)
-    }
-  }
-
-
-  # Run simulations (each task just evals a pre-compiled script)
-  sim_results <- tryCatch(
-    {
-      if (use_par) {
-        run_par <- function() {
-          progressr_lapply(tasks, function(task) {
-            # Resolve the internal worker function from the namespace on the
-            # worker itself (sdbuildR is loaded via future.packages). Serializing
-            # it as a captured global strips its namespace environment, which
-            # breaks lookups of internal objects such as `P` (object 'P' not
-            # found).
-            eval_sim <- utils::getFromNamespace("eval_sim_script_r", "sdbuildR")
-            eval_sim(
-              parsed_expr = parsed_scripts[[task[["condition"]]]],
-              condition = task[["condition"]], sim = task[["sim"]]
-            )
-          },
-          quiet = quiet, apply_fun = apply_fun,
-          future.seed = seed_nr, future.packages = c("sdbuildR", "progressr")
-          )
-        }
-        # With a numeric seed, per-future seeds are derived deterministically, so
-        # restore the global RNG to avoid leaking state. Without a seed,
-        # future.seed = TRUE consumes the global RNG so that consecutive runs
-        # differ; preserving it would make them identical.
-        if (has_seed) withr::with_preserve_seed(run_par()) else run_par()
-      } else {
-        do_run <- function() {
-          progressr_lapply(tasks, function(task) {
-            eval_sim_script_r(
-              parsed_expr = parsed_scripts[[task[["condition"]]]],
-              condition = task[["condition"]], sim = task[["sim"]]
-            )
-          }, quiet = quiet)
-        }
-
-        if (has_seed) withr::with_seed(seed_nr, do_run()) else do_run()
-      }
-    },
-    error = function(e) {
-      # ensemble() turns this into an error with the message below
-      structure(list(), error_message = conditionMessage(e))
-    }
+  # The conditions, and the simulations to run
+  grid <- ensemble_grid(conditions, cross)
+  tasks <- data.frame(
+    condition = rep(seq_len(n_conditions), each = n),
+    sim = rep(seq_len(n), times = n_conditions)
   )
 
+  results <- NULL
+  if (object[["sim_settings"]][["method"]] %in% .fixed_step_methods) {
+    results <- tryCatch(
+      run_vectorized(object, tasks, grid, only_stocks, vars, quiet),
+      # Running them separately gives the results of the simulations that work,
+      # and the error of those that do not
+      error = function(e) NULL
+    )
+  }
+  if (is.null(results)) {
+    results <- run_separately(object, tasks, grid, only_stocks, vars, quiet)
+  }
   end_t <- Sys.time()
 
-  if (length(sim_results) == 0L) {
-    err_msg <- attr(sim_results, "error_message") %||%
-      "Ensemble simulation failed."
+  if (results[["n_failed"]] == total_sims) {
+    # ensemble() turns this into an error with the message below
     return(new_ensemble_stockflow(
       success = FALSE,
-      error_message = err_msg,
-      script = scripts[[1]],
+      error_message = results[["error_message"]],
+      script = results[["script"]],
       object = object
     ))
   }
-
-  # Check for any failed simulations
-  failed <- vapply(sim_results, function(x) !x[["success"]], logical(1))
-  if (all(failed)) {
-    first <- sim_results[[1]]
-    return(new_ensemble_stockflow(
-      success = FALSE,
-      error_message = describe_simulation_error(
-        simpleError(first[["error_message"]], first[["error_call"]]), object
-      ),
-      script = scripts[[first[["condition"]]]],
-      object = object
-    ))
-  }
-  if (any(failed)) {
-    n_failed <- sum(failed)
+  if (results[["n_failed"]] > 0) {
     cli::cli_warn(c(
-      "!" = "{n_failed}/{total_sims} simulations failed.",
-      "i" = "First error: {sim_results[failed][[1]][['error_message']]}"
+      "!" = "{results[['n_failed']]}/{total_sims} simulations failed.",
+      "i" = "First error: {results[['error_message']]}"
     ))
   }
-
-  # Filter to only successful results
-  good_results <- sim_results[!failed]
 
   if (!quiet) {
     elapsed <- round(as.numeric(end_t) - as.numeric(start_t), 4)
@@ -280,181 +168,142 @@ ensemble_r <- function(object, n, save_sims, conditions, cross,
     ))
   }
 
-  # Assemble results
   assemble_ensemble_results_r(
-    good_results = good_results,
+    results,
     n = n, n_conditions = n_conditions, total_sims = total_sims,
-    save_sims = save_sims, only_stocks = only_stocks,
-    vars = vars,
+    save_sims = save_sims, vars = vars,
     summary_stats = summary_stats, quantiles = quantiles, cross = cross,
-    cond_matrix = cond_matrix, object = object,
-    duration = end_t - start_t,
-    script = unlist(scripts, use.names = FALSE)
+    conditions = if (!is.null(grid)) cbind(condition = seq_len(nrow(grid)), grid),
+    object = object, duration = end_t - start_t
   )
 }
 
 
-#' Evaluate a pre-compiled R simulation script
+#' Run each simulation of an ensemble separately
 #'
-#' Lightweight alternative to run_single_sim_r() that skips compilation
-#' entirely. The script is evaluated in a fresh environment; stochastic
-#' equations (e.g., `runif()`) produce different results on each call.
+#' Runs the script of [simulate()] for each simulation, in parallel via
+#' `future.apply::future_lapply()` if the user set a `future::plan()` with
+#' multiple workers.
 #'
-#' @param parsed_expr Parsed R expression for a compiled simulation script.
-#' @param condition Integer; condition index.
-#' @param sim Integer; simulation index.
+#' @inheritParams run_vectorized
 #'
-#' @returns List with success, df, init, constants, condition, sim
+#' @returns As run_vectorized(), with a `script` per condition. If all
+#'   simulations failed, only `n_failed`, `error_message`, and the `script` of the
+#'   condition that failed first.
 #' @noRd
-eval_sim_script_r <- function(parsed_expr, condition, sim) {
-  envir <- new.env()
-  tryCatch(
-    {
-      eval(parsed_expr, envir = envir)
-      list(
-        success = TRUE,
-        df = envir[[P[["sim_df_name"]]]],
-        init = unlist(envir[[P[["initial_value_name"]]]]),
-        constants = unlist(Filter(Negate(is.function), envir[[P[["parameter_name"]]]])),
-        condition = condition, sim = sim
+run_separately <- function(object, tasks, grid, only_stocks, vars, quiet) {
+  # Compile once per condition, not per simulation. The base model comes first:
+  # the conditions reuse what it has in common with them.
+  compiled <- compile(object, only_stocks = only_stocks, vars = vars)
+  object <- compiled[["object"]]
+  if (is.null(grid)) {
+    scripts <- compiled[["script"]]
+  } else {
+    scripts <- vapply(seq_len(nrow(grid)), function(i) {
+      for (name in names(grid)) {
+        value <- grid[i, name]
+        object <- update(object, !!name, eqn = !!value)
+      }
+      compile(object, only_stocks = only_stocks, vars = vars)[["script"]]
+    }, character(1))
+  }
+  parsed_scripts <- lapply(scripts, function(script) parse(text = script))
+
+  run <- function(condition) {
+    # A worker has to use the function of its own copy of sdbuildR
+    eval_sim_script_r <- utils::getFromNamespace("eval_sim_script_r", "sdbuildR")
+    eval_sim_script_r(parsed_scripts[[condition]])
+  }
+  seed <- object[["sim_settings"]][["seed"]]
+  run_all <- function() {
+    if (future::nbrOfWorkers() > 1L) {
+      progressr_lapply(tasks[["condition"]], run,
+        quiet = quiet, apply_fun = future.apply::future_lapply,
+        future.seed = if (is.null(seed)) TRUE else as.numeric(seed),
+        future.packages = c("sdbuildR", "progressr")
       )
-    },
-    error = function(e) {
-      list(
-        success = FALSE,
-        error_message = e[["message"]],
-        error_call = conditionCall(e),
-        condition = condition, sim = sim
-      )
+    } else {
+      progressr_lapply(tasks[["condition"]], run, quiet = quiet)
     }
+  }
+  failure <- function(error_message, script) {
+    list(n_failed = nrow(tasks), error_message = error_message, script = script)
+  }
+  results <- tryCatch(
+    if (is.null(seed)) run_all() else withr::with_seed(as.numeric(seed), run_all()),
+    error = function(e) conditionMessage(e)
+  )
+  if (is.character(results)) {
+    return(failure(results, scripts[[1L]]))
+  }
+
+  failed <- !vapply(results, `[[`, logical(1), "success")
+  if (all(failed)) {
+    first <- results[[1L]]
+    return(failure(
+      describe_simulation_error(first[["error"]], object),
+      scripts[[tasks[["condition"]][[1L]]]]
+    ))
+  }
+
+  error_message <- if (any(failed)) conditionMessage(results[failed][[1L]][["error"]])
+  results <- results[!failed]
+  tasks <- tasks[!failed, ]
+  df <- Map(function(result, condition, sim) {
+    result[["df"]][["sim"]] <- sim
+    result[["df"]][["condition"]] <- condition
+    result[["df"]]
+  }, results, tasks[["condition"]], tasks[["sim"]])
+  list(
+    df = data.table::rbindlist(df, use.names = TRUE),
+    init = values_per_run(lapply(results, `[[`, "init"), tasks),
+    constants = values_per_run(lapply(results, `[[`, "constants"), tasks),
+    n_failed = sum(failed),
+    error_message = error_message,
+    script = scripts
   )
 }
 
 
 #' Assemble R ensemble results into ensemble_stockflow object
 #'
-#' @param good_results List of successful simulation results
-#' @param n Simulations per condition
-#' @param n_conditions Number of conditions
-#' @param total_sims Total simulations
-#' @param save_sims Logical; include individual sim data
-#' @param only_stocks Logical; filter to stocks only
-#' @param quantiles Numeric vector of quantiles
-#' @param cross Logical; crossed design
-#' @param cond_matrix Data frame of conditions or NULL
-#' @param object Stock-and-flow model
+#' @param results Results of the simulations, from run_vectorized() or
+#'   run_separately().
+#' @param conditions Data frame of conditions or NULL
 #' @param duration Time elapsed
-#' @param script Generated R code: one script per condition.
+#' @inheritParams ensemble_r
 #'
 #' @returns Object of class [`ensemble_stockflow`][ensemble()]
 #' @noRd
-assemble_ensemble_results_r <- function(good_results, n, n_conditions,
-                                        total_sims, save_sims,
-                                        only_stocks, vars = NULL,
-                                        summary_stats, quantiles, cross,
-                                        cond_matrix, object, duration,
-                                        script = NULL) {
-  # Build individual simulation data frames
-  all_dfs <- vector("list", length(good_results))
-  all_init <- vector("list", length(good_results))
-  all_constants <- vector("list", length(good_results))
+assemble_ensemble_results_r <- function(results, n, n_conditions, total_sims,
+                                        save_sims, vars, summary_stats,
+                                        quantiles, cross, conditions, object,
+                                        duration) {
+  df <- filter_sim_df_vars(results[["df"]], vars)
 
-  for (k in seq_along(good_results)) {
-    res <- good_results[[k]]
-    df_k <- res[["df"]]
-    df_k[["sim"]] <- res[["sim"]]
-    df_k[["condition"]] <- res[["condition"]]
-    all_dfs[[k]] <- df_k
-
-    # Init values
-    init_vals <- res[["init"]]
-    all_init[[k]] <- data.frame(
-      sim = res[["sim"]], condition = res[["condition"]],
-      variable = names(init_vals),
-      value = unname(init_vals),
-      stringsAsFactors = FALSE
+  summarise <- function(df, by) {
+    summarise_by(df, by,
+      stats = summary_stats, quantiles = quantiles, q_names = quantile_names(quantiles)
     )
-
-    # Constants
-    const_vals <- res[["constants"]]
-    if (length(const_vals) == 0L) {
-      all_constants[[k]] <- data.frame(
-        sim = integer(0),
-        condition = integer(0),
-        variable = character(0),
-        value = numeric(0),
-        stringsAsFactors = FALSE
-      )
-    } else {
-      all_constants[[k]] <- data.frame(
-        sim = res[["sim"]], condition = res[["condition"]],
-        variable = names(const_vals),
-        value = unname(const_vals),
-        stringsAsFactors = FALSE
-      )
-    }
   }
-
-  combined_df <- data.table::rbindlist(all_dfs, use.names = TRUE)
-  combined_df <- filter_sim_df_vars(combined_df, vars)
-  combined_init <- data.table::rbindlist(all_init, use.names = TRUE)
-  combined_constants <- data.table::rbindlist(all_constants, use.names = TRUE)
-
-  # Compute summary statistics using base R (avoids data.table [.data.table
-  # dispatch issues when the package is not attached)
-  # Quantile columns are named positionally (quant1, quant2, ...) in the order
-  # of `quantiles`; the probabilities are recovered from the object's
-  # `quantiles` field. Order requested stats by catalog order for consistency
-  # with the Julia backend.
-  summary_stats <- intersect(names(ensemble_stat_funs()), summary_stats)
-  # Guard against length-0 quantiles: paste0("quant", integer(0)) returns
-  # "quant" (length 1), not character(0), which would desync q_names from the
-  # (empty) quantile list.
-  q_names <- if (length(quantiles) > 0) paste0("quant", seq_along(quantiles)) else character(0)
-
-  summary_df <- summarise_by(
-    combined_df,
-    by = c("condition", "variable", "time"),
-    stats = summary_stats, quantiles = quantiles, q_names = q_names
-  )
-
-  # Build init summary
-  init_summary <- summarise_by(
-    combined_init,
-    by = c("condition", "variable"),
-    stats = summary_stats, quantiles = quantiles, q_names = q_names
-  )
-
-  # Build constants summary
-  constants_summary <- summarise_by(
-    combined_constants,
-    by = c("condition", "variable"),
-    stats = summary_stats, quantiles = quantiles, q_names = q_names
-  )
-
-  # Prepare init and constants output
-  init_out <- list(summary = init_summary)
-  constants_out <- list(summary = constants_summary)
-
-  if (save_sims) {
-    df_out <- as.data.frame(combined_df)
-    init_out[["df"]] <- as.data.frame(combined_init)
-    constants_out[["df"]] <- as.data.frame(combined_constants)
-  } else {
-    df_out <- NULL
+  # The values of the constants and initial values, and their summary
+  values <- function(df) {
+    out <- list(summary = summarise(df, c("condition", "variable")))
+    if (save_sims) out[["df"]] <- as.data.frame(df)
+    out
   }
 
   new_ensemble_stockflow(
     success = TRUE,
-    df = df_out,
-    summary = summary_df,
+    df = if (save_sims) as.data.frame(df),
+    summary = summarise(df, c("condition", "variable", "time")),
     n = n,
     n_total = total_sims,
     n_conditions = n_conditions,
-    conditions = cond_matrix,
-    init = init_out,
-    constants = constants_out,
-    script = script,
+    conditions = conditions,
+    init = values(results[["init"]]),
+    constants = values(results[["constants"]]),
+    script = results[["script"]],
     duration = duration,
     cross = cross,
     quantiles = quantiles,

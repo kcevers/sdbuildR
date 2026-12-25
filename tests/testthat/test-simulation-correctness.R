@@ -78,6 +78,43 @@ test_that("lookups with extrapolation = 'NA' give NA outside their points", {
   expect_equal(y, c(NA, 19.5, NA))
 })
 
+test_that("a lookup with a source is saved under its own name", {
+  sfm <- stockflow() |>
+    stock(S, eqn = 1) |>
+    lookup(effect, xpts = c(0, 10), ypts = c(0, 20), source = S) |>
+    flow(growth, eqn = "effect", to = S) |>
+    sim_settings(stop = 1, dt = 0.1, only_stocks = FALSE)
+  expect_effect <- function(sfm) {
+    df <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")
+    expect_setequal(names(df), c("time", "S", "effect", "growth"))
+    expect_equal(df$effect, 2 * df$S)
+    only_effect <- as.data.frame(simulate(sfm, vars = "effect", quiet = TRUE))
+    expect_equal(only_effect$value, df$effect)
+  }
+  expect_effect(sfm)
+  skip_if_julia_not_ready()
+  expect_effect(sim_settings(sfm, language = "Julia"))
+})
+
+test_that("text in a model does not turn its numbers into text", {
+  sfm <- stockflow() |>
+    stock(S, eqn = 1) |>
+    constant(mode, eqn = "'fast'") |>
+    constant(k, eqn = 0.5) |>
+    aux(size, eqn = "ifelse(S > 1.2, 'large', 'small')") |>
+    aux(is_large, eqn = "size == 'large'") |>
+    flow(growth, eqn = "if (mode == 'fast') k * S else 0", to = S) |>
+    sim_settings(stop = 1, dt = 0.1, only_stocks = FALSE)
+  for (method in c("euler", "lsoda")) {
+    sim <- simulate(sim_settings(sfm, method = method), quiet = TRUE)
+    expect_equal(sim$constants, c(k = 0.5))
+    df <- as.data.frame(sim, direction = "wide")
+    expect_equal(df$growth, 0.5 * df$S)
+    expect_equal(df$is_large, as.numeric(df$S > 1.2))
+    expect_true(all(is.na(df$size)))
+  }
+})
+
 test_that("lookups give the same values in R and in Julia", {
   skip_if_julia_not_ready()
   for (interpolation in c("linear", "constant")) {
@@ -116,7 +153,7 @@ test_that("a failed R ensemble names the equation and carries the script", {
   expect_match(conditionMessage(err), "rlang::last_error()$sim$script", fixed = TRUE)
 })
 
-test_that("a successful R ensemble keeps the script of each condition", {
+test_that("a successful R ensemble keeps its script", {
   model <- stockflow() |>
     stock(X, eqn = 1) |>
     constant(k, eqn = 0.1) |>
@@ -128,9 +165,14 @@ test_that("a successful R ensemble keeps the script of each condition", {
   expect_length(ens$script, 1)
   expect_true(nzchar(ens$script))
 
+  # One script for all conditions, as all simulations run at once
   ens2 <- ensemble(model, n = 2, conditions = list(k = c(0.1, 0.2)), quiet = TRUE)
-  expect_length(ens2$script, 2)
-  expect_false(identical(ens2$script[1], ens2$script[2]))
+  expect_length(ens2$script, 1)
+
+  # One script per condition, with a method that adapts its steps
+  ens3 <- ensemble(model, n = 2, conditions = list(k = c(0.1, 0.2)), quiet = TRUE, method = "lsoda")
+  expect_length(ens3$script, 2)
+  expect_false(identical(ens3$script[1], ens3$script[2]))
 })
 
 test_that("a failing call is traced to the equations that contain it", {
@@ -237,6 +279,43 @@ test_that("the deSolve export runs without sdbuildR, including helper functions"
   env <- new.env(parent = globalenv())
   eval(parse(text = code), envir = env)
   expect_true(is.data.frame(env$df))
+})
+
+# The constant and the start of B use an auxiliary, which uses a stock
+initial_model <- function(language = "R") {
+  stockflow() |>
+    sim_settings(stop = 1, dt = 0.1, method = "euler", language = language, only_stocks = FALSE) |>
+    constant(limit, eqn = 2 * total) |>
+    stock(B, eqn = growth + total) |>
+    stock(A, eqn = 3) |>
+    aux(total, eqn = 2 * A) |>
+    flow(gain, eqn = 1, to = A) |>
+    flow(growth, eqn = total / limit, to = B)
+}
+
+test_that("constants and initial values can use auxiliaries and flows", {
+  # `limit` keeps its first value, while `total` increases
+  expected <- function(start = 3) {
+    A <- start + 0:10 / 10
+    growth <- A / (2 * start)
+    list(A = A, total = 2 * A, growth = growth, B = 0.5 + 2 * start + c(0, cumsum(growth[1:10] * 0.1)))
+  }
+  values <- function(df) unclass(split(df$value, df$variable))[names(expected())]
+  in_ensemble <- function(object) {
+    conditions <- list(A = c(3, 5))
+    df <- ensemble(object, n = 1, conditions = conditions, save_sims = TRUE, quiet = TRUE)$df
+    lapply(split(df, df$condition), values)
+  }
+  expect_equal(values(simulate(initial_model(), quiet = TRUE)$df), expected())
+  expect_equal(in_ensemble(initial_model()), list("1" = expected(3), "2" = expected(5)))
+
+  env <- new.env(parent = globalenv())
+  eval(parse(text = export_model(initial_model(), format = "deSolve")), envir = env)
+  expect_equal(as.data.frame(env$df)[["B"]], expected()$B)
+
+  skip_if_julia_not_ready()
+  expect_equal(values(simulate(initial_model("Julia"), quiet = TRUE)$df), expected())
+  expect_equal(in_ensemble(initial_model("Julia")), list("1" = expected(3), "2" = expected(5)))
 })
 
 noise_model <- function() {

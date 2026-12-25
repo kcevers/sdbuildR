@@ -18,9 +18,17 @@
   simulation as a failed test.
 
 * `step()` is no longer exported, so loading sdbuildR no longer masks
-  `stats::step()`. It can still be used in model equations. The Insight Maker
-  helpers `round_IM()`, `indexof()`, `length_IM()`, `contains_IM()`, `%REM%` and
-  `saveat_func()` are no longer exported either.
+  `stats::step()`. It can still be used in model equations. `saveat_func()` is no
+  longer exported either.
+
+* `round_IM()`, `indexof()`, `length_IM()`, `contains_IM()` and `%REM%` are
+  removed. Imported Insight Maker models used them; these models now have
+  regular R code instead, such as `floor(x + 0.5)` for `round_IM(x)`. If a model
+  that you imported with an earlier version uses one of them, import it again.
+
+* xml2 is now a suggested package, as it is only needed to import Insight Maker
+  models from a URL or an `.InsightMaker` file. `import_insightmaker()` asks to
+  install it if it is missing. textutils is no longer needed.
 
 * Name arguments (`name`, `to`, `from`, `source`, `vars`, ...) that are calls are
   now evaluated, so `constant(sfm, paste0("k", i), eqn = 1)` creates `k1`, `k2`,
@@ -55,6 +63,41 @@
   powers as superscripts and random draws as distributions. `symbols` sets the
   symbol of each variable (e.g. `symbols = c(energy = "E")`), or writes each
   variable as its label (`symbols = "label"`).
+
+## Importing from Insight Maker
+
+* `import_insightmaker()` is rewritten. It now reads equations by the rules of
+  Insight Maker instead of replacing pieces of text, and is about ten times as
+  fast: the World3 model, with 247 variables, takes 0.9 s instead of 10 s. The
+  following failed before, or gave other values than in Insight Maker:
+    * macros;
+    * functions written after a value, such as `{3, 1, 2}.Sort()`;
+    * `For` loops with `By`, `Try`, `Throw`, and `Return` outside of a function;
+    * the order of operations of `mod` and `not`;
+    * times in another unit than that of the simulation, such as `{6 Months}` in
+      a model in years, which is now `0.5`;
+    * `Lookup()` of an expression or of the time, `TimeEnd` and `TimeLength`;
+    * variables with random numbers, which kept their first value during the
+      whole simulation;
+    * `RandDist()`, and the parameters of `RandLognormal()`, `RandGamma()` and
+      `RandNegativeBinomial()`. `RandTriangular()` no longer needs EnvStats.
+
+* When part of a model cannot be imported, the rest still is, and a message names
+  the variables. Before, one equation could stop the import. Functions that
+  sdbuildR does not have, such as `Delay1()` and `Smooth()`, stay in the
+  equations, to be replaced with `update()`. Stocks that are conveyors, actions,
+  and the minimum and maximum of variables are now reported too.
+
+* A variable with the name of an R function that imported equations can use, such
+  as `mean`, now gets a number (`mean_1`), so that the function still works in
+  Julia.
+
+* `insightmaker_to_json()` keeps the names of the variables, and includes macros
+  and units. Before, it changed the names (e.g. `Birth rate` to `Birth_rate`), but
+  not in the equations.
+
+* Imported models keep the original Insight Maker model in `import_metadata` when
+  they are saved with `saveRDS()`.
 
 ## Julia setup
 
@@ -93,7 +136,26 @@
   to 1.8 times faster; with RK4, which evaluates the model four times per step,
   up to 1.1 times.
 
+* `update(df = )` adds all variables of the same type together. A data frame with
+  200 variables takes 0.2 s instead of 0.8 s.
+
 ## Faster simulations
+
+* In R, `ensemble()` now runs all simulations at once with the methods `"euler"`
+  (the default), `"rk2"` and `"rk4"`, instead of one after the other. It also
+  computes the summary statistics of all time points together. For example, 100
+  simulations of the `sir` template take 0.4 s instead of 7 s, and of the
+  `crielaard2022` template 2 s instead of 58 s.
+
+  The results are the same as before, with two exceptions. Models with random
+  numbers in flows or auxiliaries draw these in another order, so that a seed
+  gives other values. The same holds for random constants and initial values
+  after the first 500 simulations.
+
+  Equations for which this is not possible, such as those with `sum()` or a
+  custom function with a loop, are computed for each simulation in turn. Other
+  methods run each simulation separately, as before. `future::plan()` is now
+  only used for these methods, and for ensembles of more than 500 simulations.
 
 * Julia simulations no longer generate and run a script each time. sdbuildR
   now sends the code of the model to SystemDynamicsBuildR.jl, which compiles
@@ -111,6 +173,32 @@
   1.2 to 1.5 s.
 
 ## Bug fixes
+
+* In Julia models, numbers in equations were rounded to 7 digits, e.g.
+  `3.14159265358979` to `3.141593` and `123456789.123` to `123456789`. They now
+  keep all digits.
+
+* In Julia models, the density, distribution and quantile functions used only the
+  whole part of a number: `pnorm(0.5)` gave `pnorm(0)`. They failed for variables
+  (`pnorm(x)`), and the functions of the t, F and negative binomial distributions
+  always failed. They now give R's results.
+
+* In Julia models, `1:3 * 2` was computed as `1:(3 * 2)`, `seq(5)` was empty, and
+  `stop()` did not stop the simulation. `sample()`, `sapply()`, `list()`, loops
+  over `seq_along()`, `rmultinom()`, and the random numbers of the t, F and
+  negative binomial distributions failed.
+
+* Constants and the initial values of stocks can now use auxiliaries and flows, of
+  which they take the value at the start of the simulation.
+
+* Custom functions and variables made with `custom_func()` can use each other in
+  any order. A variable failed if what it uses was defined after it.
+
+* In R, a `step()` that starts at the start of the simulation had only half of its
+  height at that time.
+
+* The message about circular dependencies now names the variables in the right
+  order: "a depends on b" was given if b depends on a.
 
 * `clean_name()` no longer produces names containing periods (e.g. `x_1_1.1`)
   and uses the smallest free suffix (`x_2`).
@@ -194,7 +282,17 @@
   `gamma(-1)`). `max()` and `min()` of a vector and a number (e.g.
   `max(x, 0)`) failed.
 
-* In Julia models, `%%`, `%/%`, `%REM%`, `%in%` and `!` now follow R's order of
+* In Julia models, arguments with `==`, `!=`, `>=` or `<=` were taken for named
+  arguments, so that e.g. `ifelse(x >= 1, 2, 3)` stopped with "Invalid
+  argument".
+
+* In Julia models, named arguments in another order than in the function's
+  definition were mixed up, e.g. in `round(digits = 1, x = y)`. `c()` with a
+  vector, e.g. `c(w, 1)`, gave a vector in a vector instead of a longer one.
+  `seq()` with `length.out` failed, and `paste0()` with `collapse` separated the
+  characters of a single string.
+
+* In Julia models, `%%`, `%/%`, `%in%` and `!` now follow R's order of
   operations: `a + b %% c` was computed as `(a + b) %% c`, and `!a == b` as
   `(!a) == b`. `x %in% y` now checks each element of `x`, and `&`, `|` and `!`
   now work element by element on vectors, as in R; they failed on vectors.
@@ -207,8 +305,31 @@
 * Lookups with `extrapolation = "NA"` failed to simulate ("object 'na' not
   found" in R).
 
-* `ensemble()` in R now returns the generated code in `script`, one script per
-  condition, as `simulate()` does. It was `NULL`.
+* In R, a lookup with a `source` is now saved under its own name, e.g. `effect`,
+  as in Julia. It was saved as `effect(x)`, so that `plot()` left it out and
+  `vars = "effect"` gave an empty result.
+
+* In R, text in a model, e.g. `constant(mode, eqn = "'fast'")`, no longer turns
+  the numbers in the results into text too, for which `plot()` and `ensemble()`
+  failed. Text itself is not saved: such constants are left out, and such
+  auxiliaries are `NA`.
+
+* `ensemble()` in R now returns the generated code in `script`, as `simulate()`
+  does. It was `NULL`.
+
+* The `min` and `max` of an ensemble in R are `NA` at a time without any values.
+  They were `Inf` and `-Inf`, with a warning.
+
+* Custom functions can have default arguments with a call, e.g.
+  `function(x, top = max(a, 1))`. `custom_func()` stopped with an error about
+  brackets.
+
+* Defining a variable as a function, e.g.
+  `constant(sfm, f, eqn = "function(x) x")`, gives the error that points to
+  `custom_func()`. The error itself failed.
+
+* `nonnegative()` works on each value of a vector. It returned only the largest
+  value.
 
 * After `change_type()` turned a flow into another type, `print()` still listed
   it as an inflow or outflow of its stock.

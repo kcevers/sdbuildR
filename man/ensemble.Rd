@@ -93,9 +93,10 @@ conditions was specified.}
 data.frame with the initial values of the stocks used in the ensemble.}
 \item{constants}{List with df (if save_sims = TRUE) and summary,
 containing data.frame with the constant parameters used in the ensemble.}
-\item{script}{Script used for the ensemble simulation. In R, one script
-per condition; if the ensemble failed, the script of the condition that
-failed. In Julia, the code of the model, which all conditions share.}
+\item{script}{Code used for the ensemble simulation. In R, the code that
+runs all simulations at once or, if they run separately, one script per
+condition. If the ensemble failed, the script of the condition that failed.
+In Julia, the code of the model, which all conditions share.}
 \item{duration}{Duration of the simulation in seconds.}
 \item{...}{Other parameters passed to ensemble}
 }
@@ -114,11 +115,17 @@ To return individual simulations, set \code{save_sims = TRUE} in \code{\link[=si
 pass \code{save_sims = TRUE} via \code{...} in \code{\link[=ensemble]{ensemble()}}.
 Note that returning individual simulations can consume a lot of memory for large ensembles.
 
-For simulations in Julia, the ensemble runs on one thread by default. To run
-simulations in parallel, start Julia with more threads, e.g.
-\code{use_julia(nthreads = 4)}, and leave some of your computer's cores free for
-other work. For simulations in R, use \code{\link[future:plan]{future::plan()}} to control parallel
-execution.
+In R, methods with a fixed step size (\code{"euler"}, the default, \code{"rk2"} and
+\code{"rk4"}) run all simulations at once, which is much faster than one after the
+other. Equations for which this is not possible, e.g. with \code{sum()} or a custom
+function with a loop, are computed for each simulation in turn. Other methods
+run each simulation separately. To run these in parallel, set a
+\code{\link[future:plan]{future::plan()}}. With a fixed step size, this only makes a difference for more
+than 500 simulations.
+
+In Julia, the ensemble runs on one thread by default. To run simulations in
+parallel, start Julia with more threads, e.g. \code{use_julia(nthreads = 4)}, and
+leave some of your computer's cores free for other work.
 
 To create a reproducible ensemble simulation, set a seed using \code{\link[=sim_settings]{sim_settings()}}.
 
@@ -133,7 +140,6 @@ model. Try specifying a random initial condition or adding randomness to
 other model elements (see examples).
 }
 \examples{
-# Ensemble simulation in R (no parallelization)
 # Load example model
 sfm <- stockflow("predator_prey")
 
@@ -166,13 +172,9 @@ plot(sims, which = "sims", sim = 1:2)
 # with darker individual trajectories
 plot(sims, central = "none", which = "sims", alpha = 0.7)
 
-# We can speed up ensemble simulations using parallelization
-future::plan(future::multisession, workers = 2)
-sims <- ensemble(sfm, n = 25, save_sims = TRUE)
-
 # Ensembles can also be run with exact values for the initial conditions
 # and parameters. Below, we vary the initial values of the predator and the
-# birth rate of the predators (delta). We generate a hundred samples per
+# birth rate of the predators (delta). We generate fifty samples per
 # condition. By default, the parameters are crossed, meaning that all
 # combinations of the parameters are run.
 sims <- ensemble(sfm,
@@ -199,6 +201,11 @@ sims <- ensemble(sfm,
   )
 )
 plot(sims, nrows = 3)
+
+# Methods that adapt their step size run each simulation separately, which
+# can be done in parallel
+future::plan(future::multisession, workers = 2)
+sims <- ensemble(sfm, n = 25, method = "lsoda")
 
 # Stop parallelization after use
 future::plan(future::sequential)

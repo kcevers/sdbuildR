@@ -163,10 +163,9 @@ export_desolve_ <- function(object, call = rlang::caller_env()) {
 # those the script itself uses. Model variables can't take these names (see
 # protected_names in data-raw/internal.R).
 runtime_helpers <- c(
-  "round_IM", "logit", "expit", "rbool", "rdist", "indexof", "length_IM",
-  "contains_IM", "ramp", "pulse", "step", "seasonal", "nonnegative", "rem",
-  "mod", "%REM%", "logistic", "sigmoid", "hill", "ricker", "saveat_func",
-  "ode_fixed_step"
+  "logit", "expit", "rbool", "rdist", "ramp", "pulse", "step", "seasonal",
+  "nonnegative", "rem", "mod", "logistic", "sigmoid", "hill", "ricker",
+  "saveat_func", "ode_fixed_step"
 )
 
 #' Definitions of the sdbuildR equation helpers a script uses
@@ -180,7 +179,6 @@ runtime_helpers <- c(
 #' @noRd
 inline_runtime_helpers <- function(script) {
   used <- intersect(runtime_helpers, all.names(parse(text = script, keep.source = FALSE)))
-  if ("%REM%" %in% used) used <- union("rem", used)
   if (length(used) == 0L) {
     return("")
   }

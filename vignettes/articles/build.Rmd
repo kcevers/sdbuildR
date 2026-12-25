@@ -461,7 +461,7 @@ variable_types_table <- data.frame(
     "✗",
     "✓",
     "Initial condition",
-    "Constants and (initial values of) other stocks",
+    "Any other variable (its value at the start)",
     "Emotions, beliefs, stress, trust, resources"
   ),
   Flow = c(
@@ -479,7 +479,7 @@ variable_types_table <- data.frame(
     "✗",
     "✓",
     "Fixed value",
-    "Other constants and (initial values of) stocks",
+    "Any other variable (its value at the start)",
     "Rates, capacities, thresholds"
   ),
   Auxiliary = c(

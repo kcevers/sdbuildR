@@ -1,445 +1,349 @@
-# Tests for Insight Maker model import functionality
+# Tests for importing whole Insight Maker models: insightmaker.R and insightmaker_read.R
+# The equations are tested in test-insightmaker_equations.R
 
-test_that("import_insightmaker() validates input arguments", {
-  # No arguments
-  expect_error(
-    import_insightmaker(),
-    class = "rlang_error"
-  )
-
-  # Invalid URL
-  expect_error(
-    import_insightmaker(url = "https://example.com"),
-    class = "rlang_error"
-  )
-
-  # Non-existent file
-  expect_error(
-    import_insightmaker(file = "nonexistent.InsightMaker"),
-    class = "rlang_error"
-  )
-
-  # Wrong file extension
-  expect_error(
-    import_insightmaker(file = "test.txt"),
-    class = "rlang_error"
-  )
-
-  # Both URL and file specified
-  expect_error(
-    import_insightmaker(
-      url = "https://insightmaker.com/test",
-      file = "test.InsightMaker"
-    ),
-    class = "rlang_error"
-  )
-})
-
-
-test_that("replace_safely() avoids strings, protected names, and partial overlaps", {
-  # Names are literal element names; replace_safely() quotes them itself
-  dict <- c("foo" = "bar")
-  expect_equal(
-    replace_safely('Foo + food + "foo" + [Foo]', dict, var_names = "Foo", ignore_case = TRUE),
-    'Foo + food + "foo" + [Foo]'
-  )
-  expect_equal(
-    replace_safely("foo + food + my_foo", dict, var_names = character(0), ignore_case = TRUE),
-    "bar + food + my_foo"
-  )
-})
-
-
-test_that("import_metadata structure is created correctly", {
-  # Get path to the cran folder with test models
-  folder <- test_path("testdata", "insightmaker", "cran")
-
-  # Get a .InsightMaker file
-  model_file <- list.files(
-    path = folder,
-    pattern = "\\.InsightMaker$",
-    full.names = TRUE
-  )[1]
-
-  sfm <- expect_no_error({
-    suppressWarnings({
-      import_insightmaker(file = model_file)
-    })
-  })
-
-  # Check import_metadata exists and has correct structure
-  expect_true(!is.null(sfm[["import_metadata"]]))
-
-  im <- sfm[["import_metadata"]]
-
-  # Check required fields
-  expect_equal(im$vendor, "insightmaker")
-  expect_equal(im$file_path, model_file)
-  expect_null(im$url)
-  expect_s3_class(im$import_time, "POSIXct")
-  expect_true(!is.null(im$raw_model))
-
-  # Check original_variables is a data frame with correct columns
-  expect_s3_class(im$original_variables, "data.frame")
-  expect_true(all(c(
-    "name", "original_id", "original_name",
-    "original_eqn"
-  ) %in% names(im$original_variables)))
-  expect_true(nrow(im$original_variables) > 0)
-
-  # Check vendor_meta is a list
-  expect_type(im$vendor_meta, "list")
-
-
-  ## import_metadata preserves original InsightMaker info
-  # Original variables should match current variables in count
-  expect_equal(nrow(im$original_variables), nrow(sfm[["variables"]]))
-
-  # Names in original_variables$name should match sfm$variables$name
-  expect_equal(
-    sort(im$original_variables$name),
-    sort(sfm[["variables"]]$name)
-  )
-
-  # Original IDs should be non-empty for InsightMaker models
-  expect_true(all(!is.na(im$original_variables$original_id)))
-
-
-  ## import_metadata is NOT in as.data.frame() output
-  df <- as.data.frame(sfm)
-
-  # InsightMaker-specific columns should NOT be in data frame output
-  expect_false("eqn_insightmaker" %in% names(df))
-  expect_false("name_insightmaker" %in% names(df))
-  expect_false("id_insightmaker" %in% names(df))
-})
-
-
-test_that("import_metadata raw_model contains the complete original model", {
-  folder <- test_path("testdata", "insightmaker", "cran")
-
-  model_file_im <- list.files(
-    path = folder,
-    pattern = "\\.InsightMaker$",
-    full.names = TRUE
-  )[1]
-
-  model_file_json <- list.files(
-    path = folder,
-    pattern = "\\.json$",
-    full.names = TRUE
-  )[1]
-
-  # Test InsightMaker format
-  sfm_im <- expect_no_error({
-    suppressWarnings({
-      import_insightmaker(file = model_file_im)
-    })
-  })
-
-  # raw_model should be an xml_document for .InsightMaker files
-  expect_s3_class(sfm_im[["import_metadata"]]$raw_model, "xml_document")
-
-  # Test JSON format
-  sfm_json <- expect_no_error({
-    suppressWarnings({
-      import_insightmaker(file = model_file_json)
-    })
-  })
-
-  # raw_model should be a list for .json files
-  expect_type(sfm_json[["import_metadata"]]$raw_model, "list")
-})
-
-
-test_that("translating .InsightMaker models works", {
-  keep_nonnegative_flow <- TRUE
-  keep_nonnegative_stock <- FALSE # TRUE
-  only_stocks <- TRUE
-  dt <- .1
-  save_by <- 1
-  seed <- 123
-
-  folder <- test_path("testdata", "insightmaker", "cran")
-
-  model_files_IM <- list.files(
-    path = folder,
-    pattern = "\\.InsightMaker$",
-    full.names = TRUE
-  )
-
-  model_files_json <- list.files(
-    path = folder,
-    pattern = "\\.json$",
-    full.names = TRUE
-  )
-
-  expect_equal(length(model_files_json), length(model_files_IM))
-  model_indices <- seq_along(model_files_IM)
-  if (Sys.getenv("NOT_CRAN") != "true") {
-    model_indices <- model_indices[1]
-  }
-
-  for (i in model_indices) {
-    # print(i)
-
-    sfm_IM <- expect_no_error({
-      silence(
-        import_insightmaker(
-          file = model_files_IM[i],
-          keep_nonnegative_flow = keep_nonnegative_flow,
-          keep_nonnegative_stock = keep_nonnegative_stock
-        )
-      )
-    })
-
-    df <- expect_no_error(as.data.frame(sfm_IM))
-    expect_true(nrow(df) > 0)
-
-    # Check import_metadata exists
-    expect_true(!is.null(sfm_IM[["import_metadata"]]))
-    expect_equal(sfm_IM[["import_metadata"]]$vendor, "insightmaker")
-
-    expect_silent(plot(sfm_IM))
-    expect_silent(s <- summary(sfm_IM))
-
-    contains_stocks <- any(df[["type"]] == "stock")
-
-    if (contains_stocks) {
-      sim_IM <- expect_successful_simulation(
-        sim_settings(sfm_IM,
-          seed = seed, dt = dt, save_by = save_by
-        ),
-        only_stocks = only_stocks
-      )
-    }
-
-    # Test JSON version
-    sfm_json <- expect_no_error({
-      silence(
-        import_insightmaker(
-          file = model_files_json[i],
-          keep_nonnegative_flow = keep_nonnegative_flow,
-          keep_nonnegative_stock = keep_nonnegative_stock
-        )
-      )
-    })
-
-    df <- expect_no_error(as.data.frame(sfm_json))
-    expect_true(nrow(df) > 0)
-
-    expect_silent(plot(sfm_json))
-    expect_silent(s <- summary(sfm_json))
-
-    # Check import_metadata exists
-    expect_true(!is.null(sfm_json[["import_metadata"]]))
-
-    if (contains_stocks) {
-      sim_json <- expect_successful_simulation(
-        sim_settings(sfm_json,
-          seed = seed, dt = dt, save_by = save_by
-        ),
-        only_stocks = only_stocks
-      )
-
-      # Compare simulations
-      comp <- compare_sim(sim_IM, sim_json)
-      expect_true(comp[["equal"]])
-    }
-
-    # Compare variable properties **
-  }
-})
-
-
-test_that("ABM model issues error", {
-  folder <- test_path("testdata", "insightmaker", "abm")
-  skip_if_not(dir.exists(folder))
-
-  model_files_IM <- list.files(
-    path = folder,
-    pattern = "\\.InsightMaker$",
-    full.names = TRUE
-  )
-
-  model_files_json <- list.files(
-    path = folder,
-    pattern = "\\.json$",
-    full.names = TRUE
-  )
-
-  for (file in model_files_IM) {
-    expect_error(
-      import_insightmaker(file = file),
-      "Agent-Based Modelling"
-    )
-  }
-
-  for (file in model_files_json) {
-    expect_error(
-      import_insightmaker(file = file),
-      "Agent-Based Modelling"
-    )
-  }
-})
-
+insightmaker_files <- function(folder, extension) {
+  list.files(test_path("testdata", "insightmaker", folder), paste0("\\.", extension, "$"), full.names = TRUE)
+}
 
 # Structural edge cases are built inline rather than shipped as files, so the
 # repository does not need to carry deliberately degenerate models.
-im_setting <- paste0(
+xml_element <- function(type, id, name, ..., child = "") {
+  attributes <- c(name = name, id = id, ...)
+  sprintf(
+    '<%s %s><mxCell parent="1" %s/></%s>',
+    type, paste(sprintf('%s="%s"', names(attributes), attributes), collapse = " "), child, type
+  )
+}
+xml_setting <- paste0(
   '<Setting Version="38" TimeLength="10" TimeStart="0" TimeStep="0.1"',
   ' TimeUnits="Months" SolutionAlgorithm="RK4" id="2"><mxCell parent="1"/></Setting>'
 )
-im_stock <- '<Stock name="A" InitialValue="1" id="10"><mxCell parent="1"/></Stock>'
-im_variable <- '<Variable name="k" Equation="0.5" id="11"><mxCell parent="1"/></Variable>'
+xml_stock <- xml_element("Stock", 10, "A", InitialValue = "1")
+xml_variable <- xml_element("Variable", 11, "k", Equation = "0.5")
 
-im_header <- function(title = "Minimal") {
-  sprintf(
-    '<header model_id="1" model_title="%s" model_author_id="2" model_author_name="K"/>',
-    title
-  )
+xml_header <- function(title = "Minimal") {
+  sprintf('<header model_id="1" model_title="%s" model_author_id="2" model_author_name="K"/>', title)
 }
 
-im_write <- function(body) {
-  file <- tempfile(fileext = ".InsightMaker")
+xml_write <- function(body) {
+  file <- withr::local_tempfile(fileext = ".InsightMaker", .local_envir = parent.frame(2))
   writeLines(body, file)
   file
 }
 
-im_model <- function(...) {
-  im_write(paste0("<insightmakermodel><root>", paste0(...), "</root></insightmakermodel>"))
+xml_file <- function(...) {
+  xml_write(paste0("<insightmakermodel><root>", paste0(...), "</root></insightmakermodel>"))
+}
+
+variable <- function(model, name) {
+  as.list(model[["variables"]][model[["variables"]][["name"]] == name, ])
 }
 
 
-test_that("models without flows or links import", {
-  # get_map() used to return NULL for an empty node set, which collapsed the
-  # source/target data frame to a single column and then to a bare vector.
-  file <- im_model(im_header(), im_setting, im_stock, im_variable)
-  expect_s3_class(import_insightmaker(file = file), "stockflow")
-})
+# ---- Arguments ----
 
-
-test_that("a missing or non-numeric Version does not abort the import", {
-  no_version <- im_model(
-    im_header(),
-    sub('Version="38" ', "", im_setting, fixed = TRUE),
-    im_stock, im_variable
+test_that("import_insightmaker() validates input arguments", {
+  expect_error(import_insightmaker(), "Missing required arguments")
+  expect_error(import_insightmaker(url = "https://example.com"), "Invalid .*URL")
+  expect_error(import_insightmaker(file = "nonexistent.InsightMaker"), "File not found")
+  file <- withr::local_tempfile(fileext = ".txt", lines = "")
+  expect_error(import_insightmaker(file = file), "Invalid file extension")
+  expect_error(
+    import_insightmaker(url = "https://insightmaker.com/test", file = "test.InsightMaker"),
+    "Too many arguments"
   )
-  expect_s3_class(import_insightmaker(file = no_version), "stockflow")
+})
 
-  bad_version <- im_model(
-    im_header(),
-    sub('Version="38"', 'Version="v38"', im_setting, fixed = TRUE),
-    im_stock, im_variable
-  )
-  expect_s3_class(import_insightmaker(file = bad_version), "stockflow")
+test_that("a file that is not a model gives a clear error", {
+  json <- withr::local_tempfile(fileext = ".json", lines = "{not json")
+  expect_error(import_insightmaker(file = json), "Could not read")
+
+  skip_if_not_installed("xml2")
+  expect_error(import_insightmaker(file = xml_write("<a><b></a>")), "Could not read")
+  expect_error(import_insightmaker(file = xml_file(xml_stock, xml_variable)), "Setting")
+  expect_error(import_insightmaker(file = xml_file(xml_setting)), "no stock-and-flow elements")
 })
 
 
-test_that("a missing Setting element gives a clear error", {
-  file <- im_model(im_header(), im_stock, im_variable)
-  expect_error(import_insightmaker(file = file), "Setting")
-})
+# ---- Whole models ----
 
+test_that("models can be imported, plotted and simulated, the same from both formats", {
+  skip_if_not_installed("xml2")
+  files_xml <- insightmaker_files("cran", "InsightMaker")
+  files_json <- insightmaker_files("cran", "json")
+  expect_equal(tools::file_path_sans_ext(files_json), tools::file_path_sans_ext(files_xml))
+  models <- seq_along(files_xml)
+  if (Sys.getenv("NOT_CRAN") != "true") models <- models[1]
 
-test_that("the model is found when the document root has several children", {
-  # xml_name() is vectorised over the node set, so comparing it to "root"
-  # directly raised "the condition has length > 1".
-  file <- im_write(paste0(
-    "<insightmakermodel><root>",
-    im_header(), im_setting, im_stock, im_variable,
-    "</root><extra/></insightmakermodel>"
-  ))
-  expect_s3_class(import_insightmaker(file = file), "stockflow")
-})
+  for (i in models) {
+    from_xml <- silence(import_insightmaker(file = files_xml[i]))
+    from_json <- silence(import_insightmaker(file = files_json[i]))
 
+    # The equations of ModelJSON are the same, but not how they are laid out
+    compare <- function(model) {
+      df <- model[["variables"]][c("type", "name", "eqn", "to", "from", "source", "interpolation", "non_negative")]
+      df[["eqn"]] <- gsub("[[:space:]]+", " ", df[["eqn"]])
+      df[order(df[["name"]]), ]
+    }
+    expect_equal(compare(from_json), compare(from_xml), ignore_attr = "row.names", info = files_xml[i])
 
-test_that("header meta-data survives separators in the model title", {
-  # The header used to be a `key="value", key="value"` string re-split on ","
-  # and "=", so a title containing either was silently truncated.
-  for (title in c("Romeo &amp; Juliet", "Romeo, Juliet", "a=b", "Plain")) {
-    file <- im_model(im_header(title), im_setting, im_stock, im_variable)
-    expected <- gsub("&amp;", "&", title, fixed = TRUE)
-    expect_equal(import_insightmaker(file = file)[["meta"]][["name"]], expected)
+    expect_silent(plot(from_xml))
+    expect_silent(summary(from_xml))
+    if (any(from_xml[["variables"]][["type"]] == "stock")) {
+      expect_successful_simulation(sim_settings(from_xml, seed = 123, dt = 0.1, save_by = 1))
+    }
   }
 })
 
+test_that("an agent-based model gives an error", {
+  folder <- c(insightmaker_files("abm", "InsightMaker"), insightmaker_files("abm", "json"))
+  skip_if(length(folder) == 0L)
+  skip_if_not_installed("xml2")
+  for (file in folder) {
+    expect_error(import_insightmaker(file = file), "Agent-Based Modelling")
+  }
+})
 
-test_that("headers written by earlier versions still read", {
-  # Older files store the meta-data as text rather than as attributes.
+test_that("the original model is kept", {
+  skip_if_not_installed("xml2")
+  file <- insightmaker_files("cran", "InsightMaker")[1]
+  model <- silence(import_insightmaker(file = file))
+  original <- model[["import_metadata"]]
+
+  expect_equal(original[["vendor"]], "insightmaker")
+  expect_equal(original[["file_path"]], file)
+  expect_null(original[["url"]])
+  expect_s3_class(original[["import_time"]], "POSIXct")
+  expect_named(original[["original_variables"]], c("name", "original_id", "original_name", "original_eqn"))
+  expect_true(all(original[["original_variables"]][["name"]] %in% model[["variables"]][["name"]]))
+  expect_false(anyNA(original[["original_variables"]][["original_id"]]))
+  # But not shown with the variables
+  expect_false(any(grepl("original|insightmaker", names(as.data.frame(model)))))
+
+  # Also when the model is saved to a file, as it is text
+  saved <- withr::local_tempfile(fileext = ".rds")
+  saveRDS(model, saved)
+  expect_match(readRDS(saved)[["import_metadata"]][["raw_model"]], "SolutionAlgorithm")
+
+  json <- silence(import_insightmaker(file = insightmaker_files("cran", "json")[1]))
+  expect_match(json[["import_metadata"]][["raw_model"]], "\"elements\"")
+})
+
+test_that("a model imports from a live Insight Maker URL", {
+  skip_if_no_internet()
+  skip_if_not_installed("xml2")
+
+  url <- "https://insightmaker.com/insight/43tz1nvUgbIiIOGSGtzIzj/Romeo-Juliet"
+  model <- import_insightmaker(url = url)
+
+  expect_s3_class(model, "stockflow")
+  expect_equal(model[["meta"]][["name"]], "Romeo & Juliet")
+  expect_equal(model[["import_metadata"]][["url"]], url)
+  expect_successful_simulation(model)
+})
+
+
+# ---- Settings and meta-data ----
+
+test_that("the simulation settings are imported", {
+  skip_if_not_installed("xml2")
+  model <- import_insightmaker(file = xml_file(xml_setting, xml_stock))
+  settings <- model[["sim_settings"]]
+  expect_equal(settings[["method"]], "rk4")
+  expect_equal(as.numeric(settings[c("start", "stop", "dt")]), c(0, 10, 0.1))
+  expect_equal(settings[["time_units"]], "months")
+
+  # The end is the start plus the length
+  from_five <- sub('TimeStart="0"', 'TimeStart="5"', xml_setting, fixed = TRUE)
+  model <- import_insightmaker(file = xml_file(from_five, xml_stock))
+  expect_equal(as.numeric(model[["sim_settings"]][c("start", "stop")]), c(5, 15))
+
+  # RK4 needs a smaller time step than 1
+  large <- sub('TimeStep="0.1"', 'TimeStep="1"', xml_setting, fixed = TRUE)
+  expect_message(model <- import_insightmaker(file = xml_file(large, xml_stock)), "too large")
+  expect_equal(as.numeric(model[["sim_settings"]][["dt"]]), 0.1)
+})
+
+test_that("a missing or non-numeric version does not abort the import", {
+  skip_if_not_installed("xml2")
+  without <- sub('Version="38" ', "", xml_setting, fixed = TRUE)
+  text <- sub('Version="38"', 'Version="v38"', xml_setting, fixed = TRUE)
+  old <- sub('Version="38"', 'Version="36"', xml_setting, fixed = TRUE)
+  expect_s3_class(import_insightmaker(file = xml_file(without, xml_stock)), "stockflow")
+  expect_s3_class(import_insightmaker(file = xml_file(text, xml_stock)), "stockflow")
+  expect_warning(import_insightmaker(file = xml_file(old, xml_stock)), "Old .* version")
+})
+
+test_that("the title survives separators, also in files of earlier versions", {
+  skip_if_not_installed("xml2")
+  for (title in c("Romeo &amp; Juliet", "Romeo, Juliet", "a=b", "Plain")) {
+    model <- import_insightmaker(file = xml_file(xml_header(title), xml_setting, xml_stock))
+    expect_equal(model[["meta"]][["name"]], gsub("&amp;", "&", title, fixed = TRUE))
+  }
+
+  # Older files store the meta-data as text rather than as attributes
   legacy <- paste0(
-    "<header> model_id=\"1\", model_title=\"Romeo, Juliet\",",
-    " model_author_id=\"2\", model_author_name=\"Kyra Evers\" </header>"
+    '<header> model_id="1", model_title="Romeo, Juliet",',
+    ' model_author_id="2", model_author_name="Kyra Evers" </header>'
   )
-  file <- im_model(legacy, im_setting, im_stock, im_variable)
-  meta <- import_insightmaker(file = file)[["meta"]]
-
+  meta <- import_insightmaker(file = xml_file(legacy, xml_setting, xml_stock))[["meta"]]
   expect_equal(meta[["name"]], "Romeo, Juliet")
   expect_equal(meta[["author"]], "Kyra Evers")
 })
 
 
-test_that("connectors without a BiDirectional attribute do not inject NA", {
-  attrs <- list(list(source = "11", target = "10", id = "12"))
-  dict <- get_source_target_IM(attrs, "link", type = "InsightMaker")
+# ---- Elements ----
 
-  expect_false(anyNA(dict[["sources"]]))
-  expect_false(anyNA(dict[["targets"]]))
-  expect_equal(dict[["sources"]], "11")
-  expect_equal(dict[["targets"]], "10")
+test_that("stocks, flows, variables and converters are connected", {
+  skip_if_not_installed("xml2")
+  model <- import_insightmaker(file = xml_file(
+    xml_setting, xml_stock, xml_variable,
+    xml_element("Stock", 12, "B b", InitialValue = "[k]", NonNegative = "true"),
+    xml_element("Flow", 13, "Move", FlowRate = "[k]*[A]", OnlyPositive = "true", child = 'source="10" target="12"'),
+    xml_element("Flow", 14, "Out", FlowRate = "1", OnlyPositive = "false", child = 'source="12"'),
+    xml_element("Converter", 15, "Table", Data = "0,1; 2,3;4,5", Source = "11", Interpolation = "Linear"),
+    xml_element("Converter", 16, "Of time", Data = "0,1;2,3", Source = "Time", Interpolation = "None")
+  ))
+  expect_equal(variable(model, "Move")[c("from", "to", "eqn")], list(from = "A", to = "B_b", eqn = "k * A"))
+  expect_equal(variable(model, "Out")[["from"]], "B_b")
+  expect_true(variable(model, "Move")[["non_negative"]])
+  expect_false(variable(model, "Out")[["non_negative"]])
+  expect_true(variable(model, "B_b")[["non_negative"]])
+
+  expect_equal(variable(model, "Table")[c("source", "interpolation")], list(source = "k", interpolation = "linear"))
+  expect_equal(as.numeric(unlist(variable(model, "Table")[["xpts"]])), c(0, 2, 4))
+  expect_equal(as.numeric(unlist(variable(model, "Table")[["ypts"]])), c(1, 3, 5))
+  # Insight Maker takes the previous point if it does not interpolate
+  expect_equal(variable(model, "Of_time")[c("source", "interpolation")], list(source = "t", interpolation = "constant"))
+  expect_successful_simulation(model)
 })
 
-
-test_that("get_map() returns an empty character vector, not NULL", {
-  expect_identical(get_map(list(), "anything"), character(0))
+test_that("an element is found by its link if the name is used twice", {
+  skip_if_not_installed("xml2")
+  link <- function(id, from, to, ...) {
+    xml_element("Link", id, "Link", ..., child = sprintf('source="%s" target="%s"', from, to))
+  }
+  model <- import_insightmaker(file = xml_file(
+    xml_setting, xml_stock,
+    xml_element("Variable", 21, "Rate", Equation = "1"),
+    xml_element("Variable", 22, "Rate", Equation = "2"),
+    # A ghost stands for another element
+    xml_element("Ghost", 23, "Rate", Source = "22"),
+    xml_element("Variable", 31, "first", Equation = "[Rate]"),
+    xml_element("Variable", 32, "second", Equation = "[Rate]"),
+    xml_element("Variable", 33, "of ghost", Equation = "[Rate]"),
+    xml_element("Variable", 34, "back", Equation = "[Rate]"),
+    link(41, 21, 31), link(42, 22, 32), link(43, 23, 33), link(44, 34, 22, BiDirectional = "true")
+  ))
+  names <- vapply(c("1", "2"), function(eqn) {
+    model[["variables"]][["name"]][model[["variables"]][["eqn"]] == eqn & startsWith(model[["variables"]][["name"]], "Rate")]
+  }, "")
+  expect_equal(variable(model, "first")[["eqn"]], names[["1"]])
+  expect_equal(variable(model, "second")[["eqn"]], names[["2"]])
+  expect_equal(variable(model, "of_ghost")[["eqn"]], names[["2"]])
+  expect_equal(variable(model, "back")[["eqn"]], names[["2"]])
 })
 
+test_that("a flow can call its stocks Alpha and Omega", {
+  skip_if_not_installed("xml2")
+  model <- import_insightmaker(file = xml_file(
+    xml_setting, xml_stock, xml_element("Stock", 12, "B", InitialValue = "1"),
+    xml_element("Flow", 13, "Move", FlowRate = "[Alpha] - [Omega]", child = 'source="10" target="12"')
+  ))
+  expect_equal(variable(model, "Move")[["eqn"]], "A - B")
+})
 
-test_that("replace_safely() treats dictionary names as literal text", {
-  # Names are model element names, so a regex metacharacter must not widen the
-  # match, and an unbalanced bracket must not raise a regex error.
-  expect_equal(
-    replace_safely("a.b + axb", c("a.b" = "Z"), var_names = character(0)),
-    "Z + axb"
+test_that("notes become the documentation, without HTML", {
+  skip_if_not_installed("xml2")
+  model <- import_insightmaker(file = xml_file(
+    xml_setting, xml_element("Stock", 10, "A", InitialValue = "1", Note = "&lt;p&gt;One &amp;amp; two&lt;/p&gt;&lt;b&gt;three&lt;/b&gt;")
+  ))
+  expect_equal(variable(model, "A")[["doc"]], "One & two\nthree")
+})
+
+test_that("what sdbuildR does not have is reported", {
+  skip_if_not_installed("xml2")
+  conveyor <- xml_element("Stock", 12, "Belt", InitialValue = "1", StockMode = "Conveyor")
+  action <- xml_element("Action", 13, "Do it", Action = "[A] &lt;- 1")
+  expect_warning(
+    expect_warning(import_insightmaker(file = xml_file(xml_setting, xml_stock, conveyor, action)), "conveyors.*Belt"),
+    "actions.*Do it"
   )
-  expect_equal(
-    replace_safely("rate(1)", c("rate" = "Z"), var_names = character(0)),
-    "Z(1)"
-  )
+  limits <- xml_element("Variable", 14, "Share", Equation = "0.5", MaxConstraintUsed = "true", MaxConstraint = "1")
+  expect_message(import_insightmaker(file = xml_file(xml_setting, xml_stock, limits)), "minimum or maximum.*Share")
+  # Nothing to report
+  expect_silent(import_insightmaker(file = xml_file(xml_setting, xml_stock, xml_variable)))
 })
 
+test_that("non-negative stocks and flows can be ignored", {
+  skip_if_not_installed("xml2")
+  file <- xml_file(xml_setting, xml_element("Stock", 10, "A", InitialValue = "1", NonNegative = "true"))
+  model <- import_insightmaker(file = file, keep_nonnegative_flow = FALSE)
+  expect_equal(model[["sim_settings"]][["method"]], "rk4")
+  expect_false(model[["sim_settings"]][["keep_nonnegative_flow"]])
+  expect_message(model <- import_insightmaker(file = file, keep_nonnegative_stock = TRUE), "lsoda")
+  expect_equal(model[["sim_settings"]][["method"]], "lsoda")
+  expect_true(model[["sim_settings"]][["keep_nonnegative_stock"]])
+})
 
-test_that("numeric fields of a json model keep their value", {
+test_that("the model is found when the document has other children", {
+  skip_if_not_installed("xml2")
+  file <- xml_write(paste0(
+    "<insightmakermodel><root>", xml_header(), xml_setting, xml_stock, xml_variable, "</root><extra/></insightmakermodel>"
+  ))
+  expect_s3_class(import_insightmaker(file = file), "stockflow")
+})
+
+test_that("numbers in a ModelJSON file keep their value", {
   model <- list(
-    name = "Tiny", description = "",
-    simulation = list(
-      algorithm = "RK4", time_start = 0, time_length = 10,
-      time_step = 0.1, time_units = "SECONDS"
-    ),
+    name = "Tiny", description = "Small",
+    simulation = list(algorithm = "RK4", time_start = 0, time_length = 10, time_step = 0.1, time_units = "SECONDS"),
     elements = list(
       list(type = "STOCK", name = "A", behavior = list(initial_value = 1)),
       list(type = "VARIABLE", name = "k", behavior = list(value = "0.5"))
     )
   )
-
-  file <- tempfile(fileext = ".json")
+  file <- withr::local_tempfile(fileext = ".json")
   writeLines(jsonlite::toJSON(model, auto_unbox = TRUE, null = "null"), file)
 
   object <- import_insightmaker(file = file)
-  stock_eqn <- object[["variables"]][object[["variables"]][["name"]] == "A", "eqn"]
-
-  # apply() used to route the row through as.matrix(), turning 1 into " 1.0"
-  expect_equal(stock_eqn, "1")
+  expect_equal(variable(object, "A")[["eqn"]], "1")
+  expect_equal(object[["meta"]][c("name", "caption")], list(name = "Tiny", caption = "Small"))
 })
 
 
-test_that("a model imports from a live Insight Maker URL", {
-  skip_if_no_internet()
+# ---- To ModelJSON ----
 
-  url <- "https://insightmaker.com/insight/43tz1nvUgbIiIOGSGtzIzj/Romeo-Juliet"
-  object <- import_insightmaker(url = url)
+test_that("insightmaker_to_json() gives a file with the same model", {
+  skip_if_not_installed("xml2")
+  files <- insightmaker_files("cran", "InsightMaker")
+  if (Sys.getenv("NOT_CRAN") != "true") files <- files[1]
+  for (file in files) {
+    destfile <- withr::local_tempfile(fileext = ".json")
+    expect_equal(silence(insightmaker_to_json(file = file, destfile = destfile)), destfile)
+    original <- silence(import_insightmaker(file = file))
+    converted <- silence(import_insightmaker(file = destfile))
+    expect_equal(converted[["variables"]], original[["variables"]], info = file)
+    expect_equal(converted[["sim_settings"]], original[["sim_settings"]], info = file)
+  }
 
-  expect_s3_class(object, "stockflow")
-  expect_equal(object[["meta"]][["name"]], "Romeo & Juliet")
-  expect_gt(nrow(object[["variables"]]), 0)
+  expect_s3_class(silence(insightmaker_to_json(file = files[1])), "json")
+  expect_error(insightmaker_to_json(file = files[1], destfile = "model.txt"), "Invalid file extension")
+  expect_error(insightmaker_to_json(file = insightmaker_files("cran", "json")[1]), "Invalid file extension")
+})
+
+test_that("elements with the same name get different names in ModelJSON", {
+  skip_if_not_installed("xml2")
+  json <- insightmaker_to_json(file = xml_file(
+    xml_setting, xml_stock,
+    xml_element("Variable", 21, "Rate", Equation = "1"),
+    xml_element("Variable", 22, "Rate", Equation = "2"),
+    xml_element("Variable", 31, "user", Equation = "2 * [rate]"),
+    xml_element("Link", 41, "Link", child = 'source="22" target="31"')
+  ))
+  elements <- jsonlite::fromJSON(json, simplifyVector = FALSE)[["elements"]]
+  names <- vapply(elements, function(x) x[["name"]] %||% "", "")
+  expect_equal(names, c("A", "Rate", "Rate 1", "user", ""))
+  expect_equal(elements[[4]][["behavior"]][["value"]], "2 * [Rate 1]")
+  expect_equal(elements[[5]][c("from", "to")], list(from = "Rate 1", to = "user"))
 })

@@ -232,3 +232,38 @@ test_that("custom functions can define variables inside their body", {
   # A name that is defined nowhere is still reported
   expect_error(run("function(x, y) { z <- x * not_defined; z }"), "Undefined variable")
 })
+
+test_that("default arguments of custom functions can be calls", {
+  sfm <- stockflow() |>
+    stock(S, eqn = 1) |>
+    constant(a, eqn = 3) |>
+    custom_func(f, eqn = function(x, top = max(a, 1), bottom = min(0, 1)) x + top + bottom) |>
+    flow(inflow, eqn = "f(S)", to = S) |>
+    sim_settings(stop = 1, dt = 0.1, only_stocks = FALSE)
+  df <- simulate(sfm)[["df"]]
+  expect_equal(df[["value"]][df[["variable"]] == "inflow"][1], 1 + 3)
+
+  expect_error(
+    custom_func(stockflow(), f, eqn = function(x = max(1, 2), y) x + y),
+    "defaults have to be placed at the end"
+  )
+})
+
+test_that("custom functions and variables can use each other in any order", {
+  sfm <- stockflow() |>
+    stock(S, eqn = 0) |>
+    custom_func(twice_k, eqn = "2 * k") |>
+    custom_func(k, eqn = "double(2)") |>
+    custom_func(double, eqn = function(x) 2 * x) |>
+    flow(inflow, eqn = twice_k, to = S) |>
+    sim_settings(stop = 0.2, dt = 0.1, only_stocks = FALSE)
+  inflow <- function(object) subset(simulate(object)[["df"]], variable == "inflow")[["value"]]
+  expect_equal(inflow(sfm), rep(8, 3))
+
+  skip_if_julia_not_ready()
+  expect_equal(inflow(sim_settings(sfm, language = "Julia")), rep(8, 3))
+})
+
+test_that("a function given as a constant is an error that names custom_func()", {
+  expect_error(constant(stockflow(), f, eqn = "function(x) x"), "use `custom_func\\(\\)` instead")
+})

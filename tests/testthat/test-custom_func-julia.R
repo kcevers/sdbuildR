@@ -42,40 +42,21 @@ test_that("nonnegative maps to the same values in Julia", {
   expect_r_julia_equal("nonnegative(0)")
 })
 
-test_that("round_IM maps to the same values in Julia", {
+test_that("comparisons, vectors and matched arguments give the same values in Julia", {
   ready_julia()
-  expect_r_julia_equal("round_IM(0.5)")
-  expect_r_julia_equal("round_IM(-0.5)")
-  expect_r_julia_equal("round_IM(2.5)")
-  # digits arg: the converter emits a float literal, so the Julia round_IM must
-  # accept a Real (not only Int) for this to dispatch.
-  expect_r_julia_equal("round_IM(2.345, 2)")
+  expect_r_julia_equal("ifelse(c(1, 2, 3) >= 2, 4, 5)")
+  expect_r_julia_equal("ifelse('a=b' == 'a=b', 4, 5)")
+  expect_r_julia_equal("round(digits = 1, x = 2.345)")
+  expect_r_julia_equal("log(base = 2, x = 8)")
+  expect_r_julia_equal("sum(c(c(1, 2), 3))")
+  expect_r_julia_equal("c(c(1, 2), c(3, 4), 5)")
+  expect_r_julia_equal("sum(seq(1, 9, length.out = 5))")
+  expect_r_julia_equal("sum(seq(1, 9, length.out = 4.2))")
+  expect_r_julia_equal("paste0('a', 'b', collapse = '-')")
+  expect_r_julia_equal("paste0(c('a', 'b'), collapse = '-')")
 })
 
-test_that("indexof maps to the same values in Julia", {
-  ready_julia()
-  expect_r_julia_equal('indexof(c("a", "b", "c"), "b")')
-  expect_r_julia_equal("indexof(c(10, 20, 30), 30)")
-  expect_r_julia_equal('indexof("haystack", "hay")')
-  expect_r_julia_equal('indexof("haystack", "stack")')
-  expect_r_julia_equal('indexof("haystack", "zzz")') # not found -> 0
-})
-
-test_that("contains_IM maps to the same values in Julia", {
-  ready_julia()
-  expect_r_julia_equal("contains_IM(c(1, 2, 3), 2)")
-  expect_r_julia_equal("contains_IM(c(1, 2, 3), 4)")
-  expect_r_julia_equal('contains_IM("haystack", "hay")')
-  expect_r_julia_equal('contains_IM("haystack", "needle")')
-})
-
-test_that("length_IM maps to the same values in Julia", {
-  ready_julia()
-  expect_r_julia_equal('length_IM(c("a", "b", "c"))')
-  expect_r_julia_equal('length_IM("abcdef")')
-})
-
-test_that("rem / mod / %REM% / %/% map to the same values in Julia", {
+test_that("rem / mod / %/% map to the same values in Julia", {
   ready_julia()
   # Sign handling differs between rem (follows dividend) and mod (follows divisor),
   # so cover all four sign combinations.
@@ -83,7 +64,6 @@ test_that("rem / mod / %REM% / %/% map to the same values in Julia", {
     for (b in c(3, -3)) {
       expect_r_julia_equal(sprintf("rem(%d, %d)", a, b))
       expect_r_julia_equal(sprintf("mod(%d, %d)", a, b))
-      expect_r_julia_equal(sprintf("%d %%REM%% %d", a, b))
       expect_r_julia_equal(sprintf("%d %%/%% %d", a, b)) # floor division -> Julia ⊘
     }
   }
@@ -167,7 +147,6 @@ test_that("operators give R's values in Julia, in R's order of operations", {
   expect_r_julia_equal("2 + 7 %% 3")
   expect_r_julia_equal("7 %% 3 * 2")
   expect_r_julia_equal("3 * 5 %/% 2")
-  expect_r_julia_equal("2 * 7 %REM% 3")
   expect_r_julia_equal("!1 == 2")
   expect_r_julia_equal("!2 %in% c(1, 3)")
   # %in% checks each element
@@ -180,4 +159,66 @@ test_that("operators give R's values in Julia, in R's order of operations", {
   expect_r_julia_equal("1 > 0 & 2 > 3")
   expect_r_julia_equal("1 > 0 | 2 > 3")
   expect_r_julia_equal("1 > 0 && 2 > 3")
+})
+
+test_that("distributions give R's values in Julia", {
+  skip_if_julia_not_ready()
+  # The value was cut off to a whole number: pnorm(0.5) was pnorm(0)
+  for (eqn in c(
+    "pnorm(0.5)", "dnorm(0.5, 1, 2)", "qnorm(0.25, sd = 2)", "plnorm(0.5)", "dunif(0.5, 0, 2)",
+    "pbinom(3, 10, 0.4)", "dpois(3, 2.5)", "pgeom(2, 0.3)", "pweibull(0.5, 2, 1)", "qcauchy(0.3)",
+    # A rate in R is a scale in Julia
+    "pexp(0.5, 2)", "qexp(0.5, 2)", "pgamma(0.5, 2, 3)", "dgamma(1.5, 2, rate = 0.5)", "pgamma(0.5, 2, scale = 3)",
+    # Optional arguments without a default in R
+    "pt(0.5, 5)", "qt(0.25, 5)", "pf(1.5, 2, 5)", "dchisq(0.5, 3)", "pbeta(0.5, 2, 3)", "dnbinom(2, 3, 0.5)", "pnbinom(2, 3, mu = 2)",
+    "pnorm(0.5, lower.tail = FALSE)", "dnorm(0.5, log = TRUE)", "pnorm(0.5, log.p = TRUE)",
+    "qnorm(0.2, lower.tail = FALSE)", "qnorm(-1, log.p = TRUE)",
+    "dnorm(c(0.5, 1.5))"
+  )) {
+    expect_r_julia_equal(eqn)
+  }
+})
+
+test_that("positions and loops work in Julia", {
+  skip_if_julia_not_ready()
+  # Numbers are floats in Julia, which are not positions
+  expect_r_julia_equal("(function(v, i) v[[i]])(c(5, 6, 7), 2)")
+  expect_r_julia_equal("(function(v, i) sum(v[1:i]))(c(5, 6, 7), 2)")
+  expect_r_julia_equal("(function(v, n) v[c(1, n)])(c(5, 6, 7), 3)")
+  expect_r_julia_equal("(function(v) { s <- 0; for (i in seq_along(v)) s <- s + i * v[[i]]; s })(c(5, 6, 7))")
+  expect_r_julia_equal("(function(n) { s <- 0; for (i in 1:n) s <- s + i; s })(3)")
+  expect_r_julia_equal("sum(1:3 * 2)")
+  expect_r_julia_equal("sum(seq(5, 1))")
+})
+
+test_that("functions over the values of a vector work in Julia", {
+  skip_if_julia_not_ready()
+  expect_r_julia_equal("sapply(c(1, 2, 3), function(x) x^2)")
+  expect_r_julia_equal("Filter(function(x) x > 1, c(1, 2, 3))")
+  expect_r_julia_equal("rem(c(-7, 7), 3)")
+  expect_r_julia_equal("mod(c(-7, 7), 3)")
+})
+
+test_that("random numbers and samples can be drawn in Julia", {
+  skip_if_julia_not_ready()
+  jl <- function(eqn) julia_eval(convert_equations_julia("aux", "z", eqn, character(0)))
+  # Of distributions of which the translation failed
+  for (eqn in c(
+    "rt(3, 5)", "rf(3, 2, 5)", "rnbinom(3, 2, 0.5)", "rnbinom(3, 2, mu = 3)", "rgamma(3, 2, 4)", "rmultinom(1, 5, c(0.2, 0.3, 0.5))"
+  )) {
+    expect_length(jl(eqn), 3)
+  }
+  expect_setequal(jl("sample(c(4, 5, 6))"), c(4, 5, 6))
+  expect_setequal(jl("sample(3)"), 1:3)
+  expect_true(all(jl("sample(c(4, 5, 6), 10, replace = TRUE)") %in% 4:6))
+  expect_equal(jl("sample(c(4, 5, 6), 1, prob = c(0, 1, 0))"), 5)
+})
+
+test_that("stop() stops the simulation in Julia", {
+  skip_if_julia_not_ready()
+  sfm <- stockflow() |>
+    sim_settings(start = 0, stop = 2, dt = 0.1, language = "Julia") |>
+    stock(s, eqn = 1) |>
+    flow(f, eqn = "if (s > 1.5) stop(\"s is too large\") else 1", to = s)
+  expect_error(silence(simulate(sfm)), "s is too large")
 })

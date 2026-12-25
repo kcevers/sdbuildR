@@ -78,15 +78,15 @@ sfm |>
 
 ### Limitations
 
-Note that some features of Insight Maker models are not supported by sdbuildR, and will be ignored during import. These include:
+The equations of the model are translated to R. If something cannot be imported, a message tells you which variables it concerns, and the rest of the model is still imported. sdbuildR does not support:
 
-* Vectorized operations, destructuring assignment, or minimum and maximum constraints for variables.
+* Agent-based models and Causal Loop Diagrams.
 
-* The Insight Maker functions Stop(), Prompt(), Confirm(), Pause(), Fix(), Map(), Filter(), and Repeat(), as well as the delay and past functions. A message is issued if any of these are detected. 
+* Functions for delays and past values, such as `Delay1()`, `Smooth()` and `PastMean()`, and functions that interrupt the simulation, such as `Stop()`, `Pause()` and `Prompt()`. These stay in the equations as they are. Replace them with `update()` before simulating the model.
 
-* Units (e.g., kilograms) are also not supported.
+* Units, such as kilograms. Only times are converted to the time unit of the simulation: in a model in years, `{6 Months}` becomes `0.5`.
 
-* Agent-based models or Causal Loop Diagrams. 
+* Conveyors, which become regular stocks; actions; and the minimum and maximum of a variable. To check whether the values of a simulation stay within limits, use `unit_test()`.
 
 * sdbuildR provides only minimal support for non-negative stocks and flows. Specifically, setting stocks to non-negative will constrain the stocks to remain non-negative, but will not adjust the corresponding flows. In any case, enforcing either stocks or flows to be non-negative is not recommended, as it may mask model misspecification. Stocks and flows that logically cannot be negative (e.g., animals or deaths) should ideally remain non-negative as a result of the model's equations and parameters, rather than by forcing them to be non-negative.
 

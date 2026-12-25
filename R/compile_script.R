@@ -81,6 +81,15 @@ compile_funcs <- function(object, language) {
     return(script)
   }
 
+  # A custom variable, such as `k = f(2)`, comes after what it uses
+  if (nrow(func_df) > 1) {
+    deps <- Map(function(eqn, name) {
+      setdiff(all.names(parse(text = eqn, keep.source = FALSE)), name)
+    }, func_df[["eqn"]], func_df[["name"]])
+    order <- topological_sort(stats::setNames(deps, func_df[["name"]]))[["order"]]
+    func_df <- func_df[match(order, func_df[["name"]]), ]
+  }
+
   lang <- lang_adapter(language)
 
   # Julia needs var_names for equation conversion; R ignores them
@@ -292,6 +301,25 @@ compile_post <- function(object) {
 }
 
 
+#' R code for the values of the auxiliaries, flows and lookups to save
+#'
+#' @param object Stock-and-flow model, from pre_assemble_components().
+#' @inheritParams compile
+#' @returns Named character vector, as from dynamic_values().
+#' @noRd
+values_to_save <- function(object, vars) {
+  saved <- dynamic_values(object)
+  if (!is.null(vars)) {
+    saved <- saved[intersect(vars, names(saved))]
+  }
+  # Next to text, R would turn the numbers into text too
+  if (any(grepl("[\"']", object[["variables"]][["eqn"]]))) {
+    saved[] <- sprintf("if (is.character(%s)) NA else %s", saved, saved)
+  }
+  saved
+}
+
+
 #' Compile script for ODE function passed to deSolve::ode
 #'
 #' The equations are statements of the function itself, which R compiles to
@@ -340,20 +368,12 @@ compile_ode <- function(object, only_stocks, vars = NULL) {
     paste0(unname(stock_df[["sum_name"]]), collapse = ", "), ")"
   )
 
-  # The auxiliaries and flows to save, and the lookups of their source
-  saved <- character(0)
-  if (!only_stocks) {
-    saved <- names(dynamic_eqn)
-    if (!is.null(vars)) saved <- vars[vars %in% saved]
-    saved <- sprintf("%s = %s", saved, saved)
-    gf_str <- build_gf_return_str(object)
-    if (nzchar(gf_str) && is.null(vars)) saved <- c(saved, gf_str)
-  }
+  saved <- if (!only_stocks) values_to_save(object, vars)
   if (length(saved) > 0) {
     # An auxiliary whose value is a function cannot be saved
     save_var_str <- paste0(
       sep, "# Auxiliaries and flows to save", sep,
-      "saved <- c(", paste0(saved, collapse = ", "), ")", sep,
+      "saved <- c(", paste(names(saved), "=", saved, collapse = ", "), ")", sep,
       "if (is.list(saved)) saved <- Filter(Negate(is.function), saved)\n"
     )
     return_var_str <- ", saved"

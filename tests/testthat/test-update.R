@@ -202,6 +202,59 @@ test_that("update() supports bulk add via data frame and validates df", {
 })
 
 
+test_that("a data frame gives the same model as adding the variables one by one", {
+  df <- data.frame(
+    type = factor(c("constant", "stock", "flow", "lookup", "flow", "aux", "lookup", "stock")),
+    name = c("k", "S", "out", "curve", "In", "x", "curve2", "P"),
+    eqn = c("2", "5", "S * 0.1", NA, "curve(x)", "k + S", NA, NA),
+    to = c(NA, NA, NA, NA, "S", NA, NA, NA),
+    from = c(NA, NA, "S", NA, NA, NA, NA, NA),
+    label = c("K", NA, NA, NA, "Inflow", NA, NA, NA),
+    non_negative = c(NA, TRUE, NA, NA, NA, NA, NA, NA),
+    source = c(NA, NA, NA, "S", NA, NA, NA, NA),
+    interpolation = c(NA, NA, NA, "constant", NA, NA, NA, NA)
+  )
+  df$xpts <- list(NA, NA, NA, 1:3, NA, NA, "0, 5", NA)
+  df$ypts <- list(NA, NA, NA, c(2, 4, 3), NA, NA, "1, 2", NA)
+
+  expected <- stockflow() |>
+    constant(k, eqn = 2, label = "K") |>
+    stock(S, eqn = 5, non_negative = TRUE) |>
+    flow(out, eqn = S * 0.1, from = S) |>
+    lookup(curve, xpts = 1:3, ypts = c(2, 4, 3), source = S, interpolation = "constant") |>
+    flow(In, eqn = curve(x), to = S, label = "Inflow") |>
+    aux(x, eqn = k + S) |>
+    lookup(curve2, xpts = "0, 5", ypts = "1, 2") |>
+    stock(P)
+  by_name <- function(object) {
+    vars <- as.data.frame(object)
+    vars <- vars[order(vars[["name"]]), ]
+    rownames(vars) <- NULL
+    vars
+  }
+  expect_equal(by_name(update(stockflow(), df = df)), by_name(expected))
+})
+
+test_that("a data frame can have several rows for a variable", {
+  df <- data.frame(
+    type = c("stock", "constant", "stock"), name = c("S", "k", "S"),
+    eqn = c("1", "2", "3"), label = c("The stock", NA, NA)
+  )
+  vars <- as.data.frame(update(stockflow(), df = df), properties = c("name", "eqn", "label"))
+  # The last row changes the equation, and keeps the label
+  expect_equal(vars[["eqn"]][vars[["name"]] == "S"], "3")
+  expect_equal(vars[["label"]][vars[["name"]] == "S"], "The stock")
+  expect_equal(nrow(vars), 2)
+})
+
+test_that("every row of a data frame needs a type", {
+  for (type in list(c("stock", NA), c("stock", ""), NA)) {
+    df <- data.frame(type = type, name = c("S", "k"))
+    expect_error(update(stockflow(), df = df), "needs a .*type")
+  }
+})
+
+
 test_that("update() warns when inappropriate properties are supplied", {
   sfm <- stockflow()
   expect_warning(

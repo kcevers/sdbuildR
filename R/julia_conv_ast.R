@@ -2,9 +2,9 @@
 # AST-based R -> Julia equation translation
 # ==============================================================================
 # Translates an R equation to Julia by walking R's parse tree and emitting Julia
-# directly. Function calls are mapped with syntax_julia$syntax_df, sort_args()
-# and conv_distribution()/conv_seq()/conv_sample(). Anything it cannot
-# translate is an error that names the construct.
+# directly. Function calls are mapped with the table syntax_julia (see
+# julia_conv_calls.R). Anything it cannot translate is an error that names the
+# construct.
 
 
 #' Translate one R equation to Julia via its parse tree
@@ -37,20 +37,20 @@ convert_eqn_ast_julia <- function(eqn, var_names) {
 # R binary operators and their Julia versions. Arithmetic, comparisons and
 # & and | work element by element; && and || stay scalar. %% and %/% become the
 # Unicode operators of SystemDynamicsBuildR.jl (mod and fld), written as \u
-# escapes that decode_unicode() turns into the characters. %REM% is rem(), and
-# %*% is *. (%in% is translated separately.)
+# escapes that decode_unicode() turns into the characters, and %*% is *. (%in% is
+# translated separately.)
 .julia_binary_ops <- c(
   "+" = ".+", "-" = ".-", "*" = ".*", "/" = "./", "^" = ".^",
   "==" = ".==", "!=" = ".!=", "<" = ".<", ">" = ".>",
   "<=" = ".<=", ">=" = ".>=",
   "&" = ".&", "|" = ".|", "&&" = "&&", "||" = "||",
-  "%%" = ".\\u2295", "%/%" = ".\\u2298", "%REM%" = ".%", "%*%" = "*"
+  "%%" = ".\\u2295", "%/%" = ".\\u2298", "%*%" = "*"
 )
 
 # Operators whose Julia version is ordered differently than in R: R's %op%
 # bind tighter than * and /, and Julia's & and | bind as tightly as * and +,
 # where R's come after comparisons. Their operands and result get parentheses.
-.julia_regrouped_ops <- c("%%", "%/%", "%REM%", "%*%", "&", "|")
+.julia_regrouped_ops <- c("%%", "%/%", "%*%", "&", "|")
 
 
 #' Put an emitted operand in parentheses if it is an operator expression
@@ -93,23 +93,43 @@ num_to_julia <- function(x, as_int = FALSE) {
   if (is.na(x)) {
     return("missing")
   }
-  s <- format(x, scientific = FALSE, trim = TRUE)
   if (as_int && x == round(x)) {
     return(format(as.integer(round(x)), scientific = FALSE, trim = TRUE))
   }
-  # Ensure a Float literal so Julia never infers Int (avoids InexactError).
-  if (!grepl("[.eE]", s)) {
-    s <- paste0(s, ".0")
+  number_to_code(x)
+}
+
+
+#' Julia code of a whole number, for where Julia needs an integer
+#'
+#' As R does, a number with decimals is cut off.
+#'
+#' @param code Julia code of a number.
+#' @noRd
+julia_integer <- function(code) {
+  if (grepl("^[0-9]+(\\.0)?$", code)) {
+    sub(".0", "", code, fixed = TRUE)
+  } else if (grepl("^(length|size)\\([^()]*\\)$", code)) {
+    code
+  } else {
+    sprintf("trunc(Int, %s)", code)
   }
-  s
 }
 
 
 #' Emit a node as a Julia array index/range bound (integers stay integers)
+#'
+#' Numbers in Julia equations are floats, which Julia does not take as an index.
+#'
+#' @param is_position Whether the index is one number, as in `x[[i]]`, and not possibly a
+#'   logical vector, as in `x[i]`.
 #' @noRd
-emit_julia_index <- function(node, var_names) {
+emit_julia_index <- function(node, var_names, is_position = FALSE) {
   if (rlang::is_syntactic_literal(node) && is.logical(node)) {
     .ast_unsupported("Logical indices such as `x[TRUE]` are not supported in Julia equations.")
+  }
+  if (is.character(node)) {
+    .ast_unsupported("Names as indices, such as `x[[\"a\"]]`, are not supported in Julia equations.", "Use the position instead.")
   }
   if (rlang::is_syntactic_literal(node) && is.numeric(node)) {
     if (node != round(node)) {
@@ -117,11 +137,22 @@ emit_julia_index <- function(node, var_names) {
     }
     return(num_to_julia(node, as_int = TRUE))
   }
-  if (is.call(node) && identical(rlang::call_name(node), "c")) {
-    items <- vapply(as.list(node)[-1L], emit_julia_index, character(1), var_names = var_names)
-    return(paste0("[", paste(items, collapse = ", "), "]"))
+  head <- if (is.call(node)) rlang::call_name(node) %||% "" else ""
+  if (head == "-" && length(node) == 2L && is.numeric(node[[2L]])) {
+    return(paste0("-", emit_julia_index(node[[2L]], var_names)))
   }
-  emit_julia_node(node, var_names)
+  if (head %in% c("c", ":")) {
+    items <- vapply(as.list(node)[-1L], emit_julia_index, character(1), var_names = var_names, is_position = TRUE)
+    return(if (head == "c") paste0("[", paste(items, collapse = ", "), "]") else paste(items, collapse = ":"))
+  }
+  code <- emit_julia_node(node, var_names)
+  if (is_position) {
+    julia_integer(code)
+  } else if (head %in% c("+", "-", "*", "/", "^", "%%", "%/%")) {
+    sprintf("trunc.(Int, %s)", code)
+  } else {
+    code
+  }
 }
 
 
@@ -310,17 +341,17 @@ emit_julia_node <- function(node, var_names) {
   }
 
   # --- Range a:b (operands keep integer form) -------------------------------
+  # From a whole number, all values are whole numbers, as in 1:n
   if (identical(fname, ":")) {
-    return(paste0(
-      emit_julia_index(args[[1L]], var_names), ":",
-      emit_julia_index(args[[2L]], var_names)
-    ))
+    from <- emit_julia_index(args[[1L]], var_names)
+    to <- emit_julia_index(args[[2L]], var_names, is_position = grepl("^-?[0-9]+$", from))
+    return(paste0(from, ":", to))
   }
 
   # --- Indexing x[i], x[[i]] -> x[i] (integer indices) ----------------------
   if (!is.null(fname) && fname %in% c("[", "[[")) {
     base <- emit_julia_node(args[[1L]], var_names)
-    idx <- vapply(args[-1L], emit_julia_index, character(1), var_names = var_names)
+    idx <- vapply(args[-1L], emit_julia_index, character(1), var_names = var_names, is_position = fname == "[[")
     return(paste0(base, "[", paste(idx, collapse = ", "), "]"))
   }
 
@@ -356,6 +387,10 @@ emit_julia_node <- function(node, var_names) {
     fname %in% c(names(.julia_binary_ops), "%in%")) {
     lhs <- emit_julia_node(args[[1L]], var_names)
     rhs <- emit_julia_node(args[[2L]], var_names)
+    # 1:3 * 2 is (1:3) * 2 in R, and 1:(3 * 2) in Julia
+    is_range <- vapply(args, function(x) is.call(x) && identical(x[[1L]], quote(`:`)), NA)
+    if (is_range[[1L]]) lhs <- paste0("(", lhs, ")")
+    if (is_range[[2L]]) rhs <- paste0("(", rhs, ")")
     # x %in% table checks each element of x, which in(table).(x) does
     if (fname == "%in%") {
       return(paste0("in(", rhs, ").(", lhs, ")"))
@@ -372,7 +407,24 @@ emit_julia_node <- function(node, var_names) {
   # --- c(...) -> [...] ------------------------------------------------------
   if (identical(fname, "c")) {
     items <- vapply(args, emit_julia_node, character(1), var_names = var_names)
+    if (all(vapply(args, rlang::is_syntactic_literal, logical(1)))) {
+      return(paste0("[", paste(items, collapse = ", "), "]"))
+    }
+    # With `;`, the values of a vector become elements, as in R
+    return(paste0("[", paste(items, collapse = "; "), if (length(items) == 1L) ";", "]"))
+  }
+
+  # --- list(...) -> [...], without joining vectors --------------------------
+  if (identical(fname, "list") && is.null(names(args))) {
+    items <- vapply(args, emit_julia_node, character(1), var_names = var_names)
     return(paste0("[", paste(items, collapse = ", "), "]"))
+  }
+
+  # --- Call of a function written in place: (function(x) x^2)(3) ------------
+  if (is.call(node[[1L]]) && identical(node[[1L]][[1L]], quote(`(`)) &&
+    is.call(node[[1L]][[2L]]) && identical(node[[1L]][[2L]][[1L]], quote(`function`))) {
+    items <- vapply(args, emit_julia_node, character(1), var_names = var_names)
+    return(paste0(emit_julia_node(node[[1L]], var_names), "(", paste(items, collapse = ", "), ")"))
   }
 
   # --- Function calls -------------------------------------------------------

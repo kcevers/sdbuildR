@@ -40,31 +40,6 @@ get_equations_by_type <- function(object, type, column = "eqn_str") {
   stats::setNames(as.list(df[[column]]), df[["name"]])
 }
 
-#' Get all equation types for static equations
-#'
-#' @param object Stock-and-flow model
-#' @returns List with gf_eqn, constant_eqn, stock_eqn
-#' @noRd
-get_static_equations <- function(object) {
-  list(
-    gf_eqn = get_equations_by_type(object, "lookup", "eqn_str"),
-    constant_eqn = get_equations_by_type(object, "constant", "eqn_str"),
-    stock_eqn = get_equations_by_type(object, "stock", "eqn_str")
-  )
-}
-
-#' Get all equation types for dynamic equations
-#'
-#' @param object Stock-and-flow model
-#' @returns List with aux_eqn, flow_eqn
-#' @noRd
-get_dynamic_equations <- function(object) {
-  list(
-    aux_eqn = get_equations_by_type(object, "aux", "eqn_str"),
-    flow_eqn = get_equations_by_type(object, "flow", "eqn_str")
-  )
-}
-
 
 #' Prepare equations and variables for simulation
 #'
@@ -117,7 +92,7 @@ prep_equations_variables <- function(object, modified_names = NULL) {
 
       if (any(grepl("^[ ]*function[ ]*\\(", eqn))) {
         cli::cli_abort(c(
-          "x" = "Invalid {.eqn} argument.",
+          "x" = "Invalid {.arg eqn} argument.",
           "i" = "Model variables cannot be defined as functions.",
           ">" = "To add a custom function, use {.fn custom_func} instead."
         ))
@@ -339,8 +314,8 @@ prep_stock_change <- function(object, modified_names = NULL) {
 #' Extract and order static equations into a single string
 #'
 #' Used by compile_static() (R) and compile_julia_setup() (Julia).
-#' Extracts gf, constant, and stock equations, then orders them
-#' according to the dependency ordering.
+#' Extracts the lookup, constant, and stock equations, and those of the
+#' auxiliaries and flows that they use, in the order of their dependencies.
 #'
 #' @param object Stock-and-flow model
 #' @param ordering Ordering from order_equations()
@@ -353,23 +328,10 @@ gather_static_equations <- function(object, ordering, separator = "\n") {
   gf_eqn <- get_equations_by_type(object, "lookup", "eqn_str")
   constant_eqn <- get_equations_by_type(object, "constant", "eqn_str")
   stock_eqn <- get_equations_by_type(object, "stock", "eqn_str")
+  aux_eqn <- get_equations_by_type(object, "aux", "eqn_str")
+  flow_eqn <- get_equations_by_type(object, "flow", "eqn_str")
 
-  # Without an order for all equations, e.g. in an empty model, none
-  if (is.null(ordering[["static_and_dynamic"]][["order"]])) {
-    ordering[["static_and_dynamic"]][["issue"]] <- TRUE
-  }
-
-  if (!ordering[["static_and_dynamic"]][["issue"]]) {
-    eqns <- c(gf_eqn, constant_eqn, stock_eqn)[ordering[["static"]][["order"]]]
-  } else {
-    aux_eqn <- get_equations_by_type(object, "aux", "eqn_str")
-    flow_eqn <- get_equations_by_type(object, "flow", "eqn_str")
-
-    eqns <- c(
-      gf_eqn, constant_eqn, stock_eqn,
-      aux_eqn, flow_eqn
-    )[ordering[["static_and_dynamic"]][["order"]]]
-  }
+  eqns <- c(gf_eqn, constant_eqn, stock_eqn, aux_eqn, flow_eqn)[ordering[["static"]][["order"]]]
 
   list(
     str = paste0(unlist(eqns), collapse = separator),
@@ -524,24 +486,19 @@ build_gf_source_dict <- function(object) {
 }
 
 
-#' Build graphical function return string for R ODE
+#' The auxiliaries and flows, and the lookups that have a source
 #'
-#' Creates the string that includes graphical function calls in the ODE
-#' return statement, using the shared gf source dictionary.
+#' These have a value at each time, which can be saved.
 #'
-#' @param object Stock-and-flow model
-#' @returns Character string to append to R ODE return (empty if no gf)
+#' @param object Stock-and-flow model, from pre_assemble_components().
+#' @returns Named character vector with the code for the value of each: the name
+#'   of the variable, or `lookup(source)`.
 #' @noRd
-build_gf_return_str <- function(object) {
-  gf_dict <- build_gf_source_dict(object)
-  if (is.null(gf_dict)) {
-    return("")
-  }
-
-  paste0(
-    paste0("'", unname(gf_dict), "' = "), unname(gf_dict),
-    collapse = ", "
-  )
+dynamic_values <- function(object) {
+  # No auxiliaries or flows in a model of only stocks and constants
+  names <- as.character(object[["assemble"]][["ordering"]][["dynamic"]][["order"]])
+  lookups <- build_gf_source_dict(object)
+  stats::setNames(c(names, lookups), c(names, names(lookups)))
 }
 
 
@@ -628,12 +585,6 @@ pre_assemble_components <- function(object) {
     object[["variables"]] <- kept[["variables"]]
     object[["assemble"]] <- kept[["assemble"]]
     return(object)
-  }
-
-  # --- Julia-specific validation ---------------------------------------------
-  if (language == "Julia") {
-    var_names <- get_model_var(object)
-    check_no_keyword_arg(object, var_names)
   }
 
   # Reaching here means a full base-cache rebuild is required.

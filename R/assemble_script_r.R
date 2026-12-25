@@ -1,74 +1,76 @@
 #' Simulate stock-and-flow model in R
 #'
-#' @inheritParams simulate.stockflow
+#' @inheritParams compile
 #'
-#' @returns List with variables created in the simulation script
+#' @returns Object of class [`simulate_stockflow`][simulate.stockflow()]
 #' @noRd
-#'
-simulate_r <- function(object,
-                       only_stocks,
-                       vars = NULL) {
-  # Compile script without plot - returns list with script and modified object
-  result <- compile(object,
-    only_stocks = only_stocks,
-    vars = vars
+simulate_r <- function(object, only_stocks, vars = NULL) {
+  compiled <- compile(object, only_stocks = only_stocks, vars = vars)
+  script <- compiled[["script"]]
+  object <- compiled[["object"]] # with its cache
+  seed <- object[["sim_settings"]][["seed"]]
+
+  start_t <- Sys.time()
+  run <- function() eval_sim_script_r(parse(text = script))
+  sim <- if (is.null(seed)) run() else withr::with_seed(as.numeric(seed), run())
+  end_t <- Sys.time()
+
+  if (!sim[["success"]]) {
+    # simulate() turns this into an error with the message below
+    return(new_simulate_stockflow(
+      success = FALSE,
+      error_message = describe_simulation_error(sim[["error"]], object),
+      script = script,
+      object = object
+    ))
+  }
+  new_simulate_stockflow(
+    success = TRUE,
+    object = object,
+    df = filter_sim_df_vars(sim[["df"]], vars),
+    init = sim[["init"]],
+    constants = sim[["constants"]],
+    script = script,
+    duration = end_t - start_t
   )
-  script <- result$script
-  object <- result$object # Get updated object with cache populated
-  seed_nr <- object[["sim_settings"]][["seed"]]
+}
 
 
-  # Evaluate script
-  sim <- tryCatch(
+#' Run the R code of a simulation
+#'
+#' @param code Parsed script, from compile().
+#' @returns List with `success` and, if it is `TRUE`, `df`, `init` and
+#'   `constants`. Otherwise, the `error`: its message and call.
+#' @noRd
+eval_sim_script_r <- function(code) {
+  envir <- new.env()
+  tryCatch(
     {
-      start_t <- Sys.time()
-
-      # Create a new environment to collect variables
-      envir <- new.env()
-
-      # Evaluate script
-      do_run <- function() {
-        eval(parse(text = script), envir = envir)
-      }
-
-      if (is.null(seed_nr)) do_run() else withr::with_seed(as.numeric(seed_nr), do_run())
-
-      end_t <- Sys.time()
-
-      # if (verbose) {
-      #   elapsed <- round(as.numeric(end_t) - as.numeric(start_t), 4)
-      #   cli::cli_inform(c(
-      #     "v" = "Simulation completed in {.val {elapsed}} seconds."
-      #   ))
-      # }
-
-      df <- envir[[P[["sim_df_name"]]]]
-      df <- filter_sim_df_vars(df, vars)
-      init <- unlist(envir[[P[["initial_value_name"]]]])
-      constants <- unlist(Filter(Negate(is.function), envir[[P[["parameter_name"]]]]))
-
-      new_simulate_stockflow(
+      eval(code, envir = envir)
+      list(
         success = TRUE,
-        object = object, # Return object with cache
-        df = df,
-        init = init,
-        constants = constants,
-        script = script,
-        duration = end_t - start_t
+        df = envir[[P[["sim_df_name"]]]],
+        init = unlist(envir[[P[["initial_value_name"]]]]),
+        constants = constants_to_save(envir[[P[["parameter_name"]]]])
       )
     },
     error = function(e) {
-      # simulate() turns this into an error with the message below
-      new_simulate_stockflow(
-        success = FALSE,
-        error_message = describe_simulation_error(e, object),
-        script = script,
-        object = object
-      )
+      list(success = FALSE, error = simpleError(conditionMessage(e), conditionCall(e)))
     }
   )
+}
 
-  sim
+
+#' The constants that are numbers
+#'
+#' Leaves out lookups, which are functions, and text: next to text, R would turn
+#' the numbers into text too. Julia leaves these out as well.
+#'
+#' @param constants List with the constants and lookups of a simulation.
+#' @returns Named vector, or `NULL` if there are none.
+#' @noRd
+constants_to_save <- function(constants) {
+  unlist(Filter(function(x) is.numeric(x) || is.logical(x), constants))
 }
 
 

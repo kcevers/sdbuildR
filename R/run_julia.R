@@ -107,8 +107,6 @@ ensemble_julia <- function(object, n, save_sims, conditions, cross,
   recorded <- object[["assemble"]][["intermediaries"]][["names"]]
   keep <- julia_keep(recorded, only_stocks, vars)
   run <- julia_run_settings(object)
-  # In catalog order, as the R backend
-  summary_stats <- intersect(names(ensemble_stat_funs()), summary_stats)
 
   start_julia(quiet = quiet)
   path <- tempfile(fileext = ".bin")
@@ -243,9 +241,6 @@ julia_ensemble_results <- function(blocks, n, n_conditions, save_sims, columns,
     df
   }
   sorted <- function(df, by) {
-    if (nrow(df) == 0) {
-      return(summarise_by(df, by, character(0), numeric(0), stat_names))
-    }
     df <- df[do.call(order, c(unname(as.list(df[by])), method = "radix")), , drop = FALSE]
     rownames(df) <- NULL
     df

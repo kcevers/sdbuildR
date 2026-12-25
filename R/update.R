@@ -307,28 +307,14 @@
 #' @noRd
 .validate_func_eqn <- function(eqn, name) {
   for (j in seq_along(eqn)) {
-    if (grepl("^\\s*function\\s*\\(", eqn[j])) {
-      func_match <- regmatches(eqn[j], regexpr("function\\s*\\(([^)]*)", eqn[j]))
-      if (length(func_match) > 0) {
-        arg_str <- sub("^function\\s*\\(", "", func_match)
-        if (nzchar(arg_str)) {
-          func_args <- parse_args(arg_str)
-          has_default <- grepl("=", func_args)
-          if (any(has_default)) {
-            default_positions <- which(has_default)
-            if (max(default_positions) != length(func_args) ||
-              any(diff(default_positions) > 1)) {
-              cli::cli_abort(
-                c(
-                  "x" = "All arguments with defaults have to be placed at the end of the function arguments.",
-                  ">" = "Change the function definition of {.val {name[j]}}."
-                ),
-                call. = FALSE
-              )
-            }
-          }
-        }
-      }
+    func <- parse(text = eqn[j], keep.source = FALSE)
+    if (length(func) != 1L || !rlang::is_call(func[[1L]], "function")) next
+    has_default <- !vapply(as.list(func[[1L]][[2L]]), rlang::is_missing, logical(1))
+    if (is.unsorted(has_default)) {
+      cli::cli_abort(c(
+        "x" = "All arguments with defaults have to be placed at the end of the function arguments.",
+        ">" = "Change the function definition of {.val {name[j]}}."
+      ))
     }
   }
   invisible()
@@ -459,7 +445,7 @@
   }
 
   if (!is.null(to) && !is.null(from)) {
-    if (any(to %in% from)) {
+    if (any(to == from & nzchar(to))) {
       cli::cli_abort(c(
         "Invalid flow connections.",
         "x" = "A flow cannot have the same stock as both source and target."
@@ -495,7 +481,7 @@
 .validate_pts_arg <- function(pts, arg_name, name) {
   if (length(name) == 1) {
     # Single lookup: accept vector or list (unlist if list)
-    p <- if (is.list(pts)) unlist(pts) else pts
+    p <- if (is.list(pts)) unlist(pts, use.names = FALSE) else pts
     list(.validate_lookup_points(p, arg_name))
   } else {
     # Multiple lookups: require list of length(name)
@@ -1184,7 +1170,7 @@ lookup <- function(object, name,
 #'
 #' Add or change variables in a stock-and-flow model. Variables may be stocks, flows, constants, auxiliaries, or graphical functions. When creating new variables, only "name", "type", and "eqn" (initial value for stocks) are required. When modifying existing variables, only "name" is required to identify the variable to modify, and any other properties can be updated by including the corresponding arguments.
 #'
-#' @section Stocks: Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows.
+#' @section Stocks: Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows. The equation of a stock is its initial value, which can depend on any other variable.
 #'
 #' The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
 #'
@@ -1192,7 +1178,7 @@ lookup <- function(object, name,
 #'
 #' The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label", "doc", "non_negative".
 #'
-#' @section Constants: Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They can depend only on other constants.
+#' @section Constants: Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They are computed once, at the start of the simulation. They can depend on any other variable, of which they use the value at the start.
 #'
 #' The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
 #'
@@ -1251,6 +1237,8 @@ lookup <- function(object, name,
 #'
 #' Optional columns for all types: 'label', 'doc', 'non_negative'
 #' Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
+#'
+#' 'xpts' and 'ypts' are list columns with a numeric vector for each row, or text such as "0, 5, 10".
 #'
 #' Columns not applicable to a variable type should be set to NA. See Examples for a complete demonstration.
 #' @param ... Not used; must be empty. All arguments after `type` must be named,
@@ -1328,9 +1316,8 @@ lookup <- function(object, name,
 #' # Modify a variable - note that we no longer need to specify type
 #' sfm <- update(sfm, delta, eqn = .03, label = "DELTA")
 #'
-#' # To add and/or modify variables more quickly, pass a data.frame.
-#' # The data.frame is processed per row.
-#' # For instance, to create a logistic population growth model:
+#' # To add and/or modify variables more quickly, pass a data.frame with a row
+#' # for each variable. For instance, to create a logistic population growth model:
 #' df <- data.frame(
 #'   type = c("stock", "flow", "flow", "constant", "constant"),
 #'   name = c("X", "inflow", "outflow", "r", "K"),
@@ -1635,16 +1622,29 @@ add_from_df <- function(object, df) {
     ))
   }
 
-  # Add each row by calling update.stockflow
-  for (i in seq_len(nrow(df))) {
-    arg <- as.list(df[i, ])
-    arg <- arg[!is.na(arg)]
+  columns <- lapply(df, function(x) if (is.factor(x)) as.character(x) else x)
+  type <- as.character(columns[["type"]])
+  if (any(is.na(type) | trimws(type) == "")) {
+    cli::cli_abort(c("x" = "Every row of {.arg df} needs a {.arg type}."))
+  }
+  type <- columns[["type"]] <- .validate_type_arg(type)
 
-    # Only keep appropriate properties for this type
-    arg <- arg[names(arg) %in% prop[[arg[["type"]]]]]
+  # Which rows give each property: it is not NA, and variables of that type have it
+  given <- lapply(stats::setNames(nm = names(columns)), function(col) {
+    has_prop <- vapply(prop[type], function(x) col %in% x, logical(1))
+    has_prop & lengths(columns[[col]]) > 0 & !is.na(columns[[col]])
+  })
 
-    arg[["object"]] <- object
-    object <- do.call(update.stockflow, arg)
+  # Call update.stockflow once for all rows of a type that give the same properties. If
+  # a variable has several rows, the later ones change what the first one added.
+  turn <- stats::ave(seq_len(nrow(df)), columns[["name"]], FUN = seq_along)
+  group <- do.call(paste, c(list(turn, type), unname(given)))
+  for (rows in split(seq_len(nrow(df)), factor(group, unique(group[order(turn)])))) {
+    arg <- columns[vapply(given, `[`, logical(1), rows[1])]
+    arg <- lapply(arg, `[`, rows)
+    pts <- intersect(names(arg), c("xpts", "ypts"))
+    arg[pts] <- lapply(arg[pts], as.list)
+    object <- do.call(update.stockflow, c(list(object = object), arg))
   }
 
   object <- sanitize_stockflow(object)

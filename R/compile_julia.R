@@ -174,18 +174,9 @@ julia_constant_names <- function(object) {
 #'   expressions).
 #' @noRd
 julia_recorded_variables <- function(object) {
-  ordering <- object[["assemble"]][["ordering"]]
-  # None in a model of only stocks and constants
-  names <- values <- as.character(ordering[["dynamic"]][["order"]])
-
-  gf_dict <- build_gf_source_dict(object)
-  if (!is.null(gf_dict)) {
-    names <- c(names, names(gf_dict))
-    values <- c(values, unname(gf_dict))
-  }
-
-  idx <- order(names, method = "radix")
-  list(names = names[idx], values = values[idx])
+  values <- dynamic_values(object)
+  values <- values[order(names(values), method = "radix")]
+  list(names = names(values), values = unname(values))
 }
 
 
@@ -215,87 +206,4 @@ julia_code <- function(code) {
     code <- decode_unicode(code)
   }
   gsub("\t", "    ", code, fixed = TRUE)
-}
-
-
-#' Check for keyword arguments in Julia translated equation
-#'
-#' Check whether any variable names are used as functions with keyword arguments in the Julia translated equation
-#'
-#' @inheritParams update.stockflow
-#' @param var_names Character vector; variable names in the model.
-#'
-#' @returns Returns `NULL`, called for side effects.
-#' @noRd
-check_no_keyword_arg <- function(object, var_names) {
-  # Check for all variable names if they are used as functions. If so, throw error if they are used with keyword arguments in the Julia translated equation.
-
-  # Batch convert equations to Julia format for checking
-  eqns <- character(nrow(object[["variables"]]))
-  for (i in seq_len(nrow(object[["variables"]]))) {
-    if (object[["variables"]][i, "type"] %in% c("stock", "flow", "constant", "aux")) {
-      eqns[i] <- convert_equations_julia(
-        type = object[["variables"]][i, "type"],
-        name = object[["variables"]][i, "name"],
-        eqn = object[["variables"]][i, "eqn"],
-        var_names = var_names
-      )
-    }
-  }
-
-  # Find if any variables were used as functions
-  idx <- stringr::str_detect(eqns, paste0(paste0(var_names, "\\("), collapse = "|"))
-
-  if (any(idx)) {
-    # Get the equations that use variables as functions
-    eqns <- eqns[idx]
-
-    named_idxs <- vapply(eqns, function(eqn) {
-      # Find all round brackets
-      paired_idxs <- get_range_all_pairs(eqn, var_names = var_names, type = "round")
-      if (nrow(paired_idxs) == 0) {
-        return(FALSE)
-      }
-
-      # Get start and end indices of variable names
-      pair_names <- get_range_names(eqn, var_names = var_names, names_with_brackets = FALSE)
-      if (nrow(pair_names) == 0) {
-        return(FALSE)
-      }
-
-      # Match brackets to variable name
-      pair_idxs <- match(pair_names[["end"]] + 1, paired_idxs[["start"]])
-      if (all(is.na(pair_idxs))) {
-        return(FALSE)
-      }
-      paired <- cbind(pair_names[pair_idxs, ], paired_idxs[pair_idxs, ])
-
-      # Remove NA
-      paired <- paired[!is.na(paired[["match"]]), ]
-
-      named_idxs <- vapply(paired[["match"]], function(x) {
-        y <- parse_args(gsub("\\)$", "", gsub("^\\(", "", x)))
-
-        # Check for named arguments
-        any(stringr::str_detect(y, "="))
-      }, logical(1))
-      any(unlist(unname(named_idxs)))
-    }, logical(1))
-
-    if (any(named_idxs)) {
-      cli::cli_abort(
-        c(
-          "!" = paste0(
-            "The following variables were used as functions with named arguments in the Julia translated equation: ",
-            paste0(names(named_idxs)[unname(named_idxs)], collapse = ", "), ".\n",
-            "This is not allowed in Julia when using positional arguments."
-          ),
-          ">" = "Modify the equation(s) to not use named arguments, ensuring arguments are ordered correctly."
-        ),
-        call. = FALSE
-      )
-    }
-  }
-
-  invisible(NULL)
 }
