@@ -6,94 +6,26 @@
 \usage{
 export_model(
   object,
-  format = c("sdbuildR", "deSolve", "psychomodels"),
+  format = c("sdbuildR", "deSolve", "latex"),
   file = NULL,
-  title = object[["meta"]][["name"]],
-  description = object[["meta"]][["caption"]],
-  explanation = description,
-  publication_doi = "",
-  publication_citation = "",
-  framework = "Ordinary Differential Equations",
-  programming_language = "R",
-  psychology_discipline = "",
-  software_package = "",
-  model_variable = "",
-  code_repository_url = "",
-  data_url = "",
-  submission_remarks = "",
-  created_by = "",
-  updated_by = "",
-  published_by = "",
-  published_at = Sys.time(),
-  published_pending_moderation_at = Sys.time(),
-  publication_citation_fetched_at = Sys.time(),
-  publication_csl_fetched_at = Sys.time(),
-  publication_csl_json = "",
-  id = NA,
-  slug = NULL,
-  include_latex = TRUE,
-  pretty = TRUE
+  symbols = NULL
 )
 }
 \arguments{
 \item{object}{Stock-and-flow model, object of class \code{\link{stockflow}}.}
 
-\item{format}{Export format. One of \code{"sdbuildR"}, \code{"deSolve"}, or
-\code{"psychomodels"}.}
+\item{format}{Export format. One of \code{"sdbuildR"}, \code{"deSolve"}, or \code{"latex"}.}
 
 \item{file}{Output file path, or \code{NULL} to return the result directly.}
 
-\item{title}{[psychomodels] Model title. Defaults to \code{object[["meta"]][["name"]]}.}
-
-\item{description}{[psychomodels] Model description.
-Defaults to \code{object[["meta"]][["caption"]]}.}
-
-\item{explanation}{[psychomodels] Free-text explanation. Defaults to \code{description}.}
-
-\item{publication_doi}{[psychomodels] DOI for the associated publication.}
-
-\item{publication_citation}{[psychomodels] Citation text.}
-
-\item{framework}{[psychomodels] Modeling framework.
-Defaults to \code{"Ordinary Differential Equations"}.}
-
-\item{programming_language}{[psychomodels] Programming language.}
-
-\item{psychology_discipline}{[psychomodels] Discipline id(s), comma-separated.}
-
-\item{software_package}{[psychomodels] Package id(s), comma-separated.}
-
-\item{model_variable}{[psychomodels] Variable id(s), comma-separated.}
-
-\item{code_repository_url}{[psychomodels] URL to code repository.}
-
-\item{data_url}{[psychomodels] URL to model data.}
-
-\item{submission_remarks}{[psychomodels] Optional remarks.}
-
-\item{created_by}{[psychomodels] Identifier of creating user.}
-
-\item{updated_by}{[psychomodels] Identifier of last updating user.}
-
-\item{published_by}{[psychomodels] Identifier of publishing user.}
-
-\item{published_at}{[psychomodels] Publication timestamp. Defaults to current time.}
-
-\item{published_pending_moderation_at}{[psychomodels] Moderation timestamp.}
-
-\item{publication_citation_fetched_at}{[psychomodels] Citation fetch timestamp.}
-
-\item{publication_csl_fetched_at}{[psychomodels] CSL fetch timestamp.}
-
-\item{publication_csl_json}{[psychomodels] CSL JSON text.}
-
-\item{id}{[psychomodels] Optional record id.}
-
-\item{slug}{[psychomodels] Optional slug. Generated from \code{title} if \code{NULL}.}
-
-\item{include_latex}{[psychomodels] If \code{TRUE}, append LaTeX equations to explanation.}
-
-\item{pretty}{[psychomodels] If \code{TRUE}, pretty-print output JSON.}
+\item{symbols}{[latex] How to write variables. By default a symbol is made
+from each name: a single letter stays as it is, the name of a Greek letter
+becomes the letter (\code{beta} is \eqn{\beta}{beta}), a letter followed by a number
+or a short suffix gets a subscript (\code{a0} is \eqn{a_0}{a_0}, \code{k_in} is
+\eqn{k_\mathrm{in}}{k_in}), and other names are written in full (\code{energy}).
+Give a named character vector to choose symbols for some or all
+variables, e.g. \code{symbols = c(energy = "E", demands = "D")}, or \code{"label"}
+to write each variable as its label.}
 }
 \value{
 For \code{file = NULL}: a character string containing the exported content.
@@ -121,13 +53,27 @@ If \code{file} has no \code{.R} extension, one is appended.
 Requires \code{sim_settings(language = "R")} (the default).
 }
 
-\subsection{Psychomodels format (\code{format = "psychomodels"})}{
+\subsection{LaTeX format (\code{format = "latex"})}{
 
-Generates a JSON record for upload to
-\href{https://www.psychomodels.org/models/}{Psychomodels}.
-When \code{file = NULL}, returns a JSON character string.
-When \code{file} is provided, writes a \code{.json} file and returns the path invisibly.
-If \code{file} has no \code{.json} extension, one is appended.
+Writes the model as a system of equations, for a paper or its appendix.
+The result has up to three \verb{align*} environments (which need the LaTeX
+package amsmath):
+\enumerate{
+\item the rate of change of each stock: its inflows minus its outflows;
+\item the equations of the flows and auxiliaries, and the definitions of
+custom functions, lookup tables, input signals such as \code{step()}, and the
+sdbuildR functions the equations use, such as \code{hill()};
+\item the initial value of each stock and the value of each constant.
+}
+
+Divisions are written as fractions, powers as superscripts, and random draws
+as distributions (\code{runif(1)} as \eqn{\mathcal{U}(0, 1)}{U(0, 1)}).
+When \code{file = NULL}, returns a character string; print it with \code{\link[=cat]{cat()}}. In
+an R Markdown or Quarto document, \code{cat()} it in a chunk with
+\code{results = "asis"} to show the equations.
+When \code{file} is provided, writes a \code{.tex} file to include in a LaTeX document
+and returns the path invisibly.
+If \code{file} has no \code{.tex} extension, one is appended.
 }
 }
 \examples{
@@ -139,13 +85,14 @@ cat(export_model(sfm, format = "sdbuildR"))
 # Get standalone deSolve script
 cat(export_model(sfm, format = "deSolve"))
 
-# Export to Psychomodels JSON
-\dontrun{
-json <- export_model(sfm,
-  format = "psychomodels",
-  publication_doi = "10.0000/example"
-)
-}
+# Get the model as LaTeX equations
+cat(export_model(sfm, format = "latex"))
+
+# Choose the symbols
+cat(export_model(sfm,
+  format = "latex",
+  symbols = c(susceptible = "S", infected = "I", recovered = "R")
+))
 }
 \seealso{
 \code{\link[=import_insightmaker]{import_insightmaker()}}, \code{\link[=import_desolve]{import_desolve()}}

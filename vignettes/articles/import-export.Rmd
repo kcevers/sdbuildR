@@ -37,7 +37,7 @@ three workflows:
 
 1. **Importing** from [Insight Maker](https://insightmaker.com/)
 2. **Importing** from [deSolve](https://cran.r-project.org/package=deSolve)
-3. **Exporting** to [Psychomodels](https://www.psychomodels.org/)
+3. **Exporting** to sdbuildR code, a **deSolve** script, or LaTeX equations
 
 ---
 
@@ -97,7 +97,7 @@ Note that some features of Insight Maker models are not supported by sdbuildR, a
 [deSolve](https://cran.r-project.org/package=deSolve) is the standard R
 package for solving ODEs. If you have an existing **deSolve** model you can import
 it into sdbuildR to access features like ensemble simulations, stock-and-flow
-diagrams, and export to Psychomodels.
+diagrams, and export to LaTeX equations.
 
 ### Supported pattern
 
@@ -164,7 +164,7 @@ any supported format.
 ## Exporting models
 
 `export_model()` converts a `stockflow` object to another format. The currently
-supported export formats are `sdbuildR` to generate the build code of the model, `deSolve` to return a complete script for simulating a model with `deSolve`, and `psychomodels`.
+supported export formats are `sdbuildR` to generate the build code of the model, `deSolve` to return a complete script for simulating a model with `deSolve`, and `latex` to write the model as a system of equations.
 
 Use `file = "path"` to write directly to disk; omit `file` to return the
 result in memory.
@@ -190,41 +190,34 @@ script <- export_model(sfm, format = "deSolve")
 
 
 
-### Export to Psychomodels
+### LaTeX equations
 
-[Psychomodels](https://www.psychomodels.org/) is a repository of computational
-models in psychology. `format = "psychomodels"` generates the JSON record
-expected by the platform. When `file = NULL`, returns a JSON character string;
-when `file` is provided, writes a `.json` file (extension appended if absent).
+`format = "latex"` writes the model as a system of equations, for a paper or
+its appendix. There are three blocks: the rate of change of each stock (its
+inflows minus its outflows), the equations of the flows and auxiliaries, and
+the initial values and constants.
 
-```{r eval=FALSE}
-json <- export_model(
-  sfm,
-  format          = "psychomodels",
-  publication_doi = "10.0000/my-paper",
-  include_latex   = TRUE # appends LaTeX equations to the explanation field
-)
+```{r}
+eqs <- export_model(sfm, format = "latex")
+cat(eqs)
 ```
 
-Write directly to a `.json` file for upload:
+In an R Markdown or Quarto document, `cat()` the equations in a chunk with
+`results = "asis"` to typeset them:
 
-```{r eval=FALSE}
-export_model(sfm,
-  format = "psychomodels",
-  publication_doi = "10.0000/my-paper",
-  file = "sir_psychomodels.json"
-)
+```{r, results = "asis"}
+cat(eqs)
 ```
 
-Key arguments (all optional):
+Symbols are made from the variable names. A single letter stays as it is, the
+name of a Greek letter becomes the letter (`beta` is $\beta$), and other names
+are written in full. Choose symbols for some or all variables with `symbols`:
 
-| Argument              | Description |
-|-----------------------|-------------|
-| `title`               | Model title (defaults to `sfm$meta$name`) |
-| `description`         | Short description |
-| `explanation`         | Long-form explanation |
-| `publication_doi`     | DOI of the linked publication |
-| `include_latex`       | Append LaTeX equations (`TRUE`/`FALSE`) |
-| `programming_language`| Programming language string |
-| `psychology_discipline`| Discipline id(s) as comma-separated string |
-| `file`                | File path; if `NULL`, returns JSON string |
+```{r, results = "asis"}
+cat(export_model(sfm, format = "latex", symbols = c(SI = "F_{SI}", IR = "F_{IR}")))
+```
+
+Use `symbols = "label"` to write each variable as its label instead.
+
+With `file = "model.tex"`, the equations are written to a file that you can
+`\input{}` in a LaTeX document. The document needs the amsmath package.

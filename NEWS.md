@@ -30,11 +30,31 @@
   called `nm`) and for equations (e.g. `constant(sfm, "k", eqn = i)` refers to a
   variable `i`).
 
+* `stockflow()` evaluates `version` like any other argument, so
+  `v <- 2; stockflow("jdr", version = v)` loads version 2. Previously `v` was
+  taken as the text of the version, which failed. A version written without
+  quotes, such as `version = v1.0.0`, now needs them (`version = "v1.0.0"`).
+
 * Julia no longer offers solvers for stiff models. `Rosenbrock23()`, and the
   deSolve methods that were translated to it (`lsode`, `lsodes`, `bdf`,
   `bdf_d`, `vode`, `daspk`, `radau`, `impAdams`, `impAdams_d` and the `irk`
   methods), now switch to `Tsit5()` with a warning when simulating in Julia.
   Simulate stiff models in R.
+
+* `export_model()` no longer exports to Psychomodels: `format = "psychomodels"`
+  and its arguments are removed. `format = "latex"` (below) writes the model's
+  equations.
+
+## LaTeX export
+
+* `export_model(format = "latex")` writes a model as a system of equations, for
+  a paper or its appendix: the rate of change of each stock, the equations of
+  the flows and auxiliaries, the definitions of custom functions, lookup
+  tables, input signals and the sdbuildR functions used (such as `hill()`),
+  and the initial values and constants. Divisions are written as fractions,
+  powers as superscripts and random draws as distributions. `symbols` sets the
+  symbol of each variable (e.g. `symbols = c(energy = "E")`), or writes each
+  variable as its label (`symbols = "label"`).
 
 ## Julia setup
 

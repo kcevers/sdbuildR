@@ -8,10 +8,9 @@
 #' Rather, use [meta()], [sim_settings()], [update()], and [custom_func()] for safe manipulation.
 #'
 #' @eval template_param_doc()
-#' @param version Optional semantic version of the template to load. Flexible in
-#' what it accepts: a number (`1`), a string (`"1.2.1"`), an optional `"v"` prefix
-#' (`"v1"`), a [package_version()] value (injected with `!!`), or a bare symbol
-#' (`v1.0.0`). Matching is prefix-based: `version = 1` returns the highest `1.x.y`,
+#' @param version Optional semantic version of the template to load: a number
+#' (`1`), a string (`"1.2.1"`, optionally with a `"v"` prefix, as in `"v1"`), or
+#' a [package_version()] value. Matching is prefix-based: `version = 1` returns the highest `1.x.y`,
 #' `version = "1.2"` the highest `1.2.y`, and `version = "1.2.1"` is exact.
 #' Defaults to the latest available version.
 #'
@@ -41,10 +40,8 @@
 #' sim <- simulate(sfm)
 #' plot(sim)
 stockflow <- function(template = NULL, version = NULL) {
-  # NSE: resolve `version` from a bare symbol (v1.0.0), number, string, or
-  # `!!`-injected value, reusing the same helper as update().
-  version <- .expr_to_char(rlang::enexpr(version))
-
+  # `version` is a value, not a name, so it is evaluated like any argument
+  # (templates() checks it)
   if (!is.null(template)) {
     return(templates(template, version = version))
   }

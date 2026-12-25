@@ -16,44 +16,36 @@
 #' If `file` has no `.R` extension, one is appended.
 #' Requires `sim_settings(language = "R")` (the default).
 #'
-#' ## Psychomodels format (`format = "psychomodels"`)
-#' Generates a JSON record for upload to
-#' [Psychomodels](https://www.psychomodels.org/models/).
-#' When `file = NULL`, returns a JSON character string.
-#' When `file` is provided, writes a `.json` file and returns the path invisibly.
-#' If `file` has no `.json` extension, one is appended.
+#' ## LaTeX format (`format = "latex"`)
+#' Writes the model as a system of equations, for a paper or its appendix.
+#' The result has up to three `align*` environments (which need the LaTeX
+#' package amsmath):
+#' 1. the rate of change of each stock: its inflows minus its outflows;
+#' 2. the equations of the flows and auxiliaries, and the definitions of
+#'    custom functions, lookup tables, input signals such as `step()`, and the
+#'    sdbuildR functions the equations use, such as `hill()`;
+#' 3. the initial value of each stock and the value of each constant.
+#'
+#' Divisions are written as fractions, powers as superscripts, and random draws
+#' as distributions (`runif(1)` as \eqn{\mathcal{U}(0, 1)}{U(0, 1)}).
+#' When `file = NULL`, returns a character string; print it with [cat()]. In
+#' an R Markdown or Quarto document, `cat()` it in a chunk with
+#' `results = "asis"` to show the equations.
+#' When `file` is provided, writes a `.tex` file to include in a LaTeX document
+#' and returns the path invisibly.
+#' If `file` has no `.tex` extension, one is appended.
 #'
 #' @inheritParams update.stockflow
-#' @param format Export format. One of `"sdbuildR"`, `"deSolve"`, or
-#'   `"psychomodels"`.
+#' @param format Export format. One of `"sdbuildR"`, `"deSolve"`, or `"latex"`.
 #' @param file Output file path, or `NULL` to return the result directly.
-#' @param title \[psychomodels\] Model title. Defaults to `object[["meta"]][["name"]]`.
-#' @param description \[psychomodels\] Model description.
-#'   Defaults to `object[["meta"]][["caption"]]`.
-#' @param explanation \[psychomodels\] Free-text explanation. Defaults to `description`.
-#' @param publication_doi \[psychomodels\] DOI for the associated publication.
-#' @param publication_citation \[psychomodels\] Citation text.
-#' @param framework \[psychomodels\] Modeling framework.
-#'   Defaults to `"Ordinary Differential Equations"`.
-#' @param programming_language \[psychomodels\] Programming language.
-#' @param psychology_discipline \[psychomodels\] Discipline id(s), comma-separated.
-#' @param software_package \[psychomodels\] Package id(s), comma-separated.
-#' @param model_variable \[psychomodels\] Variable id(s), comma-separated.
-#' @param code_repository_url \[psychomodels\] URL to code repository.
-#' @param data_url \[psychomodels\] URL to model data.
-#' @param submission_remarks \[psychomodels\] Optional remarks.
-#' @param created_by \[psychomodels\] Identifier of creating user.
-#' @param updated_by \[psychomodels\] Identifier of last updating user.
-#' @param published_by \[psychomodels\] Identifier of publishing user.
-#' @param published_at \[psychomodels\] Publication timestamp. Defaults to current time.
-#' @param published_pending_moderation_at \[psychomodels\] Moderation timestamp.
-#' @param publication_citation_fetched_at \[psychomodels\] Citation fetch timestamp.
-#' @param publication_csl_fetched_at \[psychomodels\] CSL fetch timestamp.
-#' @param publication_csl_json \[psychomodels\] CSL JSON text.
-#' @param id \[psychomodels\] Optional record id.
-#' @param slug \[psychomodels\] Optional slug. Generated from `title` if `NULL`.
-#' @param include_latex \[psychomodels\] If `TRUE`, append LaTeX equations to explanation.
-#' @param pretty \[psychomodels\] If `TRUE`, pretty-print output JSON.
+#' @param symbols \[latex\] How to write variables. By default a symbol is made
+#'   from each name: a single letter stays as it is, the name of a Greek letter
+#'   becomes the letter (`beta` is \eqn{\beta}{beta}), a letter followed by a number
+#'   or a short suffix gets a subscript (`a0` is \eqn{a_0}{a_0}, `k_in` is
+#'   \eqn{k_\mathrm{in}}{k_in}), and other names are written in full (`energy`).
+#'   Give a named character vector to choose symbols for some or all
+#'   variables, e.g. `symbols = c(energy = "E", demands = "D")`, or `"label"`
+#'   to write each variable as its label.
 #'
 #' @returns For `file = NULL`: a character string containing the exported content.
 #' For `file` specified: invisibly returns the file path.
@@ -70,48 +62,30 @@
 #' # Get standalone deSolve script
 #' cat(export_model(sfm, format = "deSolve"))
 #'
-#' # Export to Psychomodels JSON
-#' \dontrun{
-#' json <- export_model(sfm,
-#'   format = "psychomodels",
-#'   publication_doi = "10.0000/example"
-#' )
-#' }
+#' # Get the model as LaTeX equations
+#' cat(export_model(sfm, format = "latex"))
+#'
+#' # Choose the symbols
+#' cat(export_model(sfm,
+#'   format = "latex",
+#'   symbols = c(susceptible = "S", infected = "I", recovered = "R")
+#' ))
 export_model <- function(object,
-                         format = c("sdbuildR", "deSolve", "psychomodels"),
+                         format = c("sdbuildR", "deSolve", "latex"),
                          file = NULL,
-                         # psychomodels-specific params
-                         title = object[["meta"]][["name"]],
-                         description = object[["meta"]][["caption"]],
-                         explanation = description,
-                         publication_doi = "",
-                         publication_citation = "",
-                         framework = "Ordinary Differential Equations",
-                         programming_language = "R",
-                         psychology_discipline = "",
-                         software_package = "",
-                         model_variable = "",
-                         code_repository_url = "",
-                         data_url = "",
-                         submission_remarks = "",
-                         created_by = "",
-                         updated_by = "",
-                         published_by = "",
-                         published_at = Sys.time(),
-                         published_pending_moderation_at = Sys.time(),
-                         publication_citation_fetched_at = Sys.time(),
-                         publication_csl_fetched_at = Sys.time(),
-                         publication_csl_json = "",
-                         id = NA,
-                         slug = NULL,
-                         include_latex = TRUE,
-                         pretty = TRUE) {
+                         symbols = NULL) {
   if (missing(object)) {
     missing_arg("object")
   }
   check_stockflow(object)
 
-  format <- match.arg(format, c("sdbuildR", "deSolve", "psychomodels"))
+  format <- match.arg(format, c("sdbuildR", "deSolve", "latex"))
+
+  if (!is.null(symbols) && format != "latex") {
+    cli::cli_abort(c(
+      "x" = "{.arg symbols} is only used with {.code format = \"latex\"}."
+    ))
+  }
 
   switch(format,
     sdbuildR = {
@@ -132,35 +106,15 @@ export_model <- function(object,
       writeLines(code, file)
       invisible(file)
     },
-    psychomodels = export_psychomodels(
-      object                            = object,
-      include_latex                     = include_latex,
-      destfile                          = file,
-      title                             = title,
-      description                       = description,
-      explanation                       = explanation,
-      publication_doi                   = publication_doi,
-      publication_citation              = publication_citation,
-      framework                         = framework,
-      programming_language              = programming_language,
-      psychology_discipline             = psychology_discipline,
-      software_package                  = software_package,
-      model_variable                    = model_variable,
-      code_repository_url               = code_repository_url,
-      data_url                          = data_url,
-      submission_remarks                = submission_remarks,
-      created_by                        = created_by,
-      updated_by                        = updated_by,
-      published_by                      = published_by,
-      published_at                      = published_at,
-      published_pending_moderation_at   = published_pending_moderation_at,
-      publication_citation_fetched_at   = publication_citation_fetched_at,
-      publication_csl_fetched_at        = publication_csl_fetched_at,
-      publication_csl_json              = publication_csl_json,
-      id                                = id,
-      slug                              = slug,
-      pretty                            = pretty
-    )
+    latex = {
+      tex <- export_latex_(object, symbols = symbols)
+      if (is.null(file)) {
+        return(tex)
+      }
+      if (!grepl("\\.tex$", file, ignore.case = TRUE)) file <- paste0(file, ".tex")
+      writeLines(tex, file)
+      invisible(file)
+    }
   )
 }
 

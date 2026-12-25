@@ -36,6 +36,24 @@ test_that("stockflow() creates default meta and sim_settings", {
 })
 
 
+test_that("stockflow() evaluates version like any argument", {
+  v2 <- stockflow("jdr", version = 2)$meta$version
+  expect_match(v2, "^2\\.")
+
+  v <- "2"
+  expect_equal(stockflow("jdr", version = v)$meta$version, v2)
+  versions <- c(old = 1, new = 2)
+  expect_equal(stockflow("jdr", version = versions[["new"]])$meta$version, v2)
+  expect_equal(stockflow("jdr", version = "v2")$meta$version, v2)
+  expect_equal(stockflow("jdr", version = package_version("2.0"))$meta$version, v2)
+  expect_match(stockflow("jdr", version = versions[["old"]])$meta$version, "^1\\.")
+
+  # A version without quotes is an R object, which doesn't exist
+  expect_error(stockflow("jdr", version = v9), "v9")
+  expect_error(stockflow("jdr", version = "two"), "not a valid semantic version")
+})
+
+
 # Tests for sdbuildR helpers in stockflow.R
 
 test_that("check_stockflow rejects non-model objects", {
