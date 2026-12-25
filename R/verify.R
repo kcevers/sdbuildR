@@ -40,9 +40,11 @@ verify <- function(object, ...) {
 #'       `expr_str`, `conditions`, `status`, `error_type`, `message`, and `outcome`.}
 #'     \item{object}{The `stockflow` model the tests were run against.}
 #'     \item{sims}{Nested list of `simulate_stockflow` objects used internally by
-#'       [plot.verify_stockflow()]. Always present (never `NULL`).}
+#'       [plot.verify_stockflow()], one per condition of the active tests. Always
+#'       present (never `NULL`).}
 #'     \item{condition}{Named integer vector mapping each test label to its condition
-#'       index. Used internally by [plot.verify_stockflow()].}
+#'       index. `NA` for inactive tests, which are not simulated, unless an active
+#'       test has the same conditions. Used internally by [plot.verify_stockflow()].}
 #'     \item{n_conditions}{Number of unique simulation conditions.}
 #'     \item{test_indices}{Integer vector of the original 1-based test numbers that
 #'       were run (as shown by [unit_tests()]). Equal to `seq_along(results)` when
@@ -102,20 +104,12 @@ verify.stockflow <- function(object, test = NULL, ...) {
     test_indices <- as.integer(test)
   }
 
-  # Group tests by unique conditions to minimise re-simulations.
-  # Use a sentinel for the no-conditions baseline.
-  .BASELINE <- ".__baseline__."
-
-  condition_keys <- vapply(tests, function(t) {
-    if (length(t[["conditions"]]) == 0) {
-      return(.BASELINE)
-    }
-    paste(names(t[["conditions"]]), unlist(t[["conditions"]]),
-      sep = "=", collapse = ";"
-    )
-  }, character(1))
-
-  unique_keys <- unique(condition_keys)
+  # Group tests by unique conditions to minimise re-simulations. Inactive tests
+  # are not simulated: their condition is NA, unless an active test shares it.
+  condition_keys <- vapply(tests, function(t) .condition_key(t[["conditions"]]), character(1))
+  is_active <- vapply(tests, function(t) isTRUE(t[["active"]]), logical(1))
+  unique_keys <- unique(condition_keys[is_active])
+  condition_idx <- match(condition_keys, unique_keys)
   n_conditions <- length(unique_keys)
 
   # All test simulations should return the same variables
@@ -152,18 +146,11 @@ verify.stockflow <- function(object, test = NULL, ...) {
   # Run one simulation per unique condition set.
   sim_cache <- vector("list", n_conditions)
   for (j_idx in seq_along(unique_keys)) {
-    key <- unique_keys[[j_idx]]
-
-    if (key == .BASELINE) {
-      obj_for_cond <- object
-    } else {
-      obj_for_cond <- object
-      first_test_idx <- which(condition_keys == key)[[1]]
-      conds <- tests[[first_test_idx]][["conditions"]]
-      for (nm in names(conds)) {
-        eqn_val <- as.character(conds[[nm]])
-        obj_for_cond <- rlang::inject(update(obj_for_cond, name = !!nm, eqn = !!eqn_val))
-      }
+    obj_for_cond <- object
+    conds <- tests[[match(j_idx, condition_idx)]][["conditions"]]
+    for (nm in names(conds)) {
+      eqn_val <- as.character(conds[[nm]])
+      obj_for_cond <- rlang::inject(update(obj_for_cond, name = !!nm, eqn = !!eqn_val))
     }
 
     # simulate() takes care of seed handling internally, so we don't need to do anything special here for reproducibility
@@ -174,19 +161,13 @@ verify.stockflow <- function(object, test = NULL, ...) {
   }
 
   # Evaluate each test against the single simulation for its condition.
-  results <- lapply(tests, function(test) {
-    key <- if (length(test[["conditions"]]) == 0) {
-      .BASELINE
-    } else {
-      paste(names(test[["conditions"]]), unlist(test[["conditions"]]), sep = "=", collapse = ";")
-    }
-    j_idx <- match(key, unique_keys)
-    .run_one_unit_test(test, sim_cache[[j_idx]])
+  results <- lapply(seq_along(tests), function(i) {
+    .run_one_unit_test(tests[[i]], if (is_active[[i]]) sim_cache[[condition_idx[[i]]]])
   })
 
   # condition always populated: named integer vector mapping test label -> condition index
   condition <- stats::setNames(
-    match(condition_keys, unique_keys),
+    condition_idx,
     vapply(tests, function(t) t[["label"]], character(1))
   )
 
@@ -201,6 +182,16 @@ verify.stockflow <- function(object, test = NULL, ...) {
   )
   # invisible(result_obj)
   result_obj
+}
+
+
+# Identifies the conditions of a test, whatever their order
+.condition_key <- function(conditions) {
+  if (length(conditions) == 0L) {
+    return("")
+  }
+  conditions <- conditions[order(names(conditions))]
+  paste(names(conditions), unlist(conditions), sep = "=", collapse = ";")
 }
 
 
@@ -873,7 +864,8 @@ new_verify_stockflow <- function(success = FALSE,
   if (is.null(message) || !nzchar(message)) {
     return(invisible())
   }
-  lines <- strsplit(message, "\\n", fixed = TRUE)[[1L]]
+  # Double the braces, or cli would evaluate what is between them
+  lines <- strsplit(gsub("([{}])", "\\1\\1", message), "\n", fixed = TRUE)[[1L]]
   if (emph) {
     lines <- vapply(lines, function(L) paste0("{.emph ", L, "}"), character(1))
   }
@@ -1051,6 +1043,13 @@ as.data.frame.verify_stockflow <- function(x, row.names = NULL, optional = FALSE
       ))
     }
 
+    if (x[["n_conditions"]] == 0L) {
+      cli::cli_abort(c(
+        "x" = "There are no simulations, as all tests are inactive.",
+        ">" = "Activate a test with {.code unit_test(object, test = {x[['test_indices']][[1]]}, active = TRUE)}."
+      ))
+    }
+
     condition_vec <- x[["condition"]] # named int: test_label -> condition_index
     test_indices_all <- x[["test_indices"]]
 
@@ -1081,7 +1080,10 @@ as.data.frame.verify_stockflow <- function(x, row.names = NULL, optional = FALSE
       }
       keep_ji <- vapply(nr_by_ji, function(nrs) any(nrs %in% test), logical(1))
       if (!any(keep_ji)) {
-        cli::cli_abort(c("x" = "No simulations match the requested {.arg test}."))
+        cli::cli_abort(c(
+          "x" = "No simulations match the requested {.arg test}.",
+          "i" = "Inactive tests are not simulated."
+        ))
       }
       nr_display_strs[keep_ji] <- vapply(nr_by_ji[keep_ji], function(nrs) {
         paste(intersect(nrs, test), collapse = ", ")
@@ -1124,7 +1126,10 @@ as.data.frame.verify_stockflow <- function(x, row.names = NULL, optional = FALSE
         }, logical(1)))
       }, logical(1))
       if (!any(keep_status)) {
-        cli::cli_abort(c("x" = "No simulations match the requested {.arg status}."))
+        cli::cli_abort(c(
+          "x" = "No simulations match the requested {.arg status}.",
+          "i" = if ("skip" %in% status_clean) "Inactive tests are not simulated."
+        ))
       }
       ji_to_use <- ji_to_use[keep_status]
     }
@@ -1513,10 +1518,11 @@ tail.verify_stockflow <- function(x, n = 6L, ...) {
       }
 
       if (!isTRUE(val)) {
+        why <- .explain_failure(expr_parsed, env, times = sort(unique(sim[["df"]][["time"]])))
         return(list(
           label = label, expr_str = expr_str, conditions = conditions,
           status = "fail", error_type = NA, outcome = val,
-          message = .unit_test_expected_actual_message(val)
+          message = if (is.null(why)) .unit_test_expected_actual_message(val) else paste(why, collapse = "\n")
         ))
       }
 
