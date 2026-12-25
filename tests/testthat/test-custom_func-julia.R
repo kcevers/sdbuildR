@@ -90,6 +90,17 @@ test_that("pulse maps to the same trajectory in Julia", {
   expect_input_sim_equal("pulse(times, 2, 1, 1, 5)") # repeating
 })
 
+test_that("signals outside of the simulated time are the same in Julia", {
+  ready_julia()
+  expect_input_sim_equal("ramp(times, 25, 30, 3)")
+  expect_input_sim_equal("ramp(times, -5, -1, 3)")
+  expect_input_sim_equal("step(times, 25, 2)")
+  expect_input_sim_equal("step(times, -5, 2)")
+  expect_input_sim_equal("pulse(times, 25, 2, 2)")
+  expect_input_sim_equal("pulse(times, 25, 2, 1, 5)")
+  expect_input_sim_equal("pulse(times, -5, 2, 2)")
+})
+
 test_that("seasonal maps to the same trajectory in Julia", {
   ready_julia()
   expect_input_sim_equal("seasonal(times, 10, 0)")

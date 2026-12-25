@@ -44,6 +44,7 @@
 #' summary(sfm)
 #'
 summary.stockflow <- function(object, ...) {
+  check_unknown_args(...names() %||% rep("", ...length()), "summary")
   check_stockflow(object)
 
   # Initialize all checks with "none" (all data fields empty)

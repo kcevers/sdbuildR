@@ -818,6 +818,7 @@ tail.simulate_stockflow <- function(x, n = 6L, ...) {
 #' summary(sim)
 #'
 summary.simulate_stockflow <- function(object, ...) {
+  check_unknown_args(...names() %||% rep("", ...length()), "summary")
   check_simulate_stockflow(object)
 
   if (!object[["success"]]) {

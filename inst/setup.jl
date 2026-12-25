@@ -14,7 +14,7 @@ Pkg.activate(env_path)
 pkg_path = get(ENV, "SDBUILDR_JULIA_PKG_PATH", "")
 if isempty(pkg_path)
     println("\nInstalling SystemDynamicsBuildR.jl from GitHub...")
-    Pkg.add(url = "https://github.com/kcevers/SystemDynamicsBuildR.jl", rev = "v0.5.0")
+    Pkg.add(url = "https://github.com/kcevers/SystemDynamicsBuildR.jl", rev = "v0.5.1")
 else
     println("\nUsing SystemDynamicsBuildR.jl from ", pkg_path, "...")
     Pkg.develop(path = pkg_path)

@@ -7,7 +7,7 @@ jl_pkg_path <- Sys.getenv("SDBUILDR_JULIA_PKG_PATH")
 P <- list(
   debug = FALSE,
   jl_pkg_name = "SystemDynamicsBuildR",
-  jl_pkg_version_github_release = "0.5.0", # required version SystemDynamicsBuildR
+  jl_pkg_version_github_release = "0.5.1", # required version SystemDynamicsBuildR
   model_setup_name = "model_setup",
   func_name = "func",
   initial_value_name = "init",

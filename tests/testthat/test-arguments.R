@@ -14,6 +14,17 @@ test_that("misspelled arguments are errors, with a suggestion", {
   expect_error(meta(sfm, autor = "me"), "Did you mean `author`")
 })
 
+test_that("summary() has no other arguments", {
+  sfm <- stockflow("sir")
+  expect_error(summary(sfm, vars = "infected"), "Unknown argument `vars`")
+  expect_error(summary(sfm, "infected"), "unnamed argument")
+  expect_error(summary(simulate(sfm), vars = "infected"), "Unknown argument `vars`")
+  expect_error(
+    summary(ensemble(sfm, n = 2, quiet = TRUE), vars = "infected"),
+    "Unknown argument `vars`"
+  )
+})
+
 test_that("unknown argument messages name the argument", {
   # Used to print an empty name ("Unknown arguments passed to sim_settings(): .")
   expect_error(sim_settings(stockflow(), not_an_arg = 1), "not_an_arg")

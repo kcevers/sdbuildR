@@ -787,6 +787,7 @@ tail.ensemble_stockflow <- function(x, n = 6L, ...) {
 #' @concept ensemble
 #' @method summary ensemble_stockflow
 summary.ensemble_stockflow <- function(object, ...) {
+  check_unknown_args(...names() %||% rep("", ...length()), "summary")
   check_ensemble_stockflow(object)
   object[["summary"]]
 }
