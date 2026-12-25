@@ -31,7 +31,8 @@ Insight Maker models can be imported using a URL, Insight Maker file, or ModelJS
 
 The equations are translated to R. What cannot be translated is reported in a warning, and the rest of the model is still imported:
 \itemize{
-\item Functions that sdbuildR does not have, such as \code{Delay1()}, \code{Smooth()} and \code{PastMean()}, stay in the equation. Replace them with \code{\link[=update]{update()}} before simulating the model.
+\item Functions that sdbuildR does not have, such as \code{Delay()} and \code{PastMean()}, stay in the equation. Replace them with \code{\link[=update]{update()}} before simulating the model.
+\item \code{Smooth()}, \code{SmoothN()}, \code{Delay1()}, \code{Delay3()} and \code{DelayN()} become stocks and flows, as in Insight Maker itself. The simulation output leaves these out. Use \code{sim_settings(sfm, vars = NULL)} to see all stocks.
 \item sdbuildR does not have units. Times in another unit than that of the simulation are converted, such that \verb{\{6 Months\}} is 0.5 in a model in years. Other units are left out.
 }
 

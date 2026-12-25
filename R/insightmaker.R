@@ -23,7 +23,8 @@
 #' Insight Maker models can be imported using a URL, Insight Maker file, or ModelJSON file. Ensure the URL refers to a public (not private) model. To download a model file from Insight Maker, first clone the model if it is not your own. Then, go to "Share" (top right), "Export", and "Download Insight Maker file" or "ModelJSON File".
 #'
 #' The equations are translated to R. What cannot be translated is reported in a warning, and the rest of the model is still imported:
-#' * Functions that sdbuildR does not have, such as `Delay1()`, `Smooth()` and `PastMean()`, stay in the equation. Replace them with [update()] before simulating the model.
+#' * Functions that sdbuildR does not have, such as `Delay()` and `PastMean()`, stay in the equation. Replace them with [update()] before simulating the model.
+#' * `Smooth()`, `SmoothN()`, `Delay1()`, `Delay3()` and `DelayN()` become stocks and flows, as in Insight Maker itself. The simulation output leaves these out. Use `sim_settings(sfm, vars = NULL)` to see all stocks.
 #' * sdbuildR does not have units. Times in another unit than that of the simulation are converted, such that `{6 Months}` is 0.5 in a model in years. Other units are left out.
 #'
 #' Importing from a URL or .InsightMaker file requires the package xml2.
@@ -77,6 +78,17 @@ import_insightmaker <- function(url,
     keep_nonnegative_flow = keep_nonnegative_flow, keep_nonnegative_stock = keep_nonnegative_stock
   ))
   object <- update(object, df = translated$variables)
+
+  # Leave the stocks that were added for delays out of the output
+  is_delay <- translated$problems$kind == "delay"
+  stocks <- translated$names[elements$type == "stock"]
+  if (any(is_delay) && length(stocks) > 0L) {
+    object <- sim_settings(object, vars = stocks)
+    cli::cli_inform(c(
+      "i" = "Added stocks and flows for the delays in {.code {translated$problems$name[is_delay]}}. The simulation output leaves them out.",
+      ">" = "To see all stocks, use {.code sim_settings(sfm, vars = NULL)}."
+    ))
+  }
 
   # The original model, as text so that it is kept when the model is saved to a file
   object[["import_metadata"]] <- list(

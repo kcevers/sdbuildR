@@ -96,7 +96,10 @@ im_add_element <- function(m, i) {
     )
     return()
   }
-  e <- im_equation_context(m, name, linked = m$links$from[m$links$to == i], from = element$from, to = element$to)
+  e <- im_equation_context(m, name,
+    linked = m$links$from[m$links$to == i], from = element$from, to = element$to,
+    is_initial = element$type == "stock"
+  )
   equation <- im_equation(element$eqn, e)
   im_check_units(element$units, e)
   im_add_row(m, name, if (element$type == "variable") "aux" else element$type,
@@ -115,9 +118,9 @@ im_lines <- function(...) {
 
 # ---- One equation ------------------------------------------------------------
 
-im_equation_context <- function(m, name, linked = integer(0), from = NA, to = NA, is_macro = FALSE) {
+im_equation_context <- function(m, name, linked = integer(0), from = NA, to = NA, is_macro = FALSE, is_initial = FALSE) {
   list2env(list(
-    m = m, name = name, linked = linked, from = from, to = to, is_macro = is_macro,
+    m = m, name = name, linked = linked, from = from, to = to, is_macro = is_macro, is_initial = is_initial,
     local = character(0), outer = character(0), returns = FALSE
   ), parent = emptyenv())
 }
@@ -582,11 +585,14 @@ im_own_function <- function(name, e) {
       im_error(paste0(kind, "() can only use numbers and other variables"))
     }
     if (kind == "pulse") {
-      if (identical(code$width, 0)) code$width <- quote(dt)
+      # Insight Maker counts the end of a pulse as part of it. pulse() stops just before.
+      code$width <- if (identical(code$width, 0)) quote(dt / 100) else call("+", code$width, quote(dt / 100))
       if (im_is_number(code$repeat_interval) && eval(code$repeat_interval) <= 0) code$repeat_interval <- NULL
     }
     call(im_add_helper(e, kind, "aux", code = code), quote(t))
   },
+  "{smooth}" = function(args, e) im_add_delay("smooth", args, e),
+  "{delay}" = function(args, e) im_add_delay("delay", args, e),
   "{lookup}" = function(args, e) {
     is_known <- function(x) im_is_number(x) || im_head(x) == "c" && all(vapply(as.list(x)[-1L], im_is_number, NA))
     if (e$is_macro || !is_known(args[[2L]]) || !is_known(args[[3L]])) {
@@ -600,6 +606,58 @@ im_own_function <- function(name, e) {
     call(name, args[[1L]])
   }
 )
+
+#' Add the stocks and flows of a delay
+#'
+#' Insight Maker computes these functions in the same way. The input goes through one or
+#' more stocks (the order), each of which takes a part of the period. The value of a
+#' delay is the outflow of the last stock, and that of a smooth is the last stock itself.
+#'
+#' @param kind `"delay"` or `"smooth"`.
+#' @param args The input, the period, the order and, if it is given, the initial value.
+#' @param e Context from `im_equation_context()`.
+#' @returns R call or name, for the value of the delay.
+#' @noRd
+im_add_delay <- function(kind, args, e) {
+  input <- args[[1L]]
+  start <- if (length(args) > 3L) args[[4L]] else input
+  # There is no past yet when the initial value of a stock is computed
+  if (e$is_initial) {
+    return(start)
+  }
+  if (e$is_macro || length(intersect(unlist(lapply(args, all.vars)), e$local)) > 0L) {
+    im_error(paste0(kind, "() can only use numbers and other variables"))
+  }
+  order <- if (length(all.vars(args[[3L]])) == 0L) eval(args[[3L]], baseenv())
+  if (!is.numeric(order) || order < 1 || order != round(order)) {
+    im_error(paste0("the order of ", kind, "() must be a whole number"))
+  }
+  period <- args[[2L]]
+  known <- if (is.name(period)) e$m$elements$eqn[match(as.character(period), e$m$names)] else if (im_is_number(period)) eval(period)
+  if (isTRUE(suppressWarnings(as.numeric(known)) <= 0)) {
+    im_error(paste0("the period of ", kind, "() must be greater than 0"))
+  }
+  im_problem(e, "delay", e$name)
+
+  add <- function(...) as.name(im_add_helper(e, ..., doc = paste("Added by the import for the delay in", e$name)))
+  if (order > 1) period <- im_operator("/", list(period, order))
+  if (kind == "delay") start <- im_operator("*", list(start, period))
+  stocks <- lapply(seq_len(order), function(i) add(paste0(kind, "_stock"), "stock", code = start))
+
+  value <- input
+  for (i in seq_len(order)) {
+    if (kind == "delay") {
+      add(kind, "flow", code = value, to = as.character(stocks[[i]]), from = if (i > 1) as.character(stocks[[i - 1]]))
+      value <- im_operator("/", list(stocks[[i]], period))
+    } else {
+      change <- call("(", call("-", value, stocks[[i]]))
+      add(kind, "flow", code = im_operator("/", list(change, period)), to = as.character(stocks[[i]]))
+      value <- stocks[[i]]
+    }
+  }
+  if (kind == "delay") value <- add(kind, "flow", code = value, from = as.character(stocks[[order]]))
+  value
+}
 
 # Add a variable for one part of an equation, and return its name
 im_add_helper <- function(e, suffix, type, ...) {

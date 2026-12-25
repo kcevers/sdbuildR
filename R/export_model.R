@@ -252,6 +252,15 @@ build_stockflow_code_ <- function(object, format_with_nse = FALSE) {
     if (length(z) != 1) paste0("c(", paste0(z, collapse = ", "), ")") else as.character(z)
   }
   sim_settings_list <- lapply(sim_settings_list, fmt_setting)
+
+  # The variables to save have to exist, so these come last
+  vars_str <- if (!is.null(sim_settings_list[["vars"]])) {
+    paste0(" |>\n\tsim_settings(vars = ", sim_settings_list[["vars"]], ")")
+  } else {
+    ""
+  }
+  sim_settings_list[["vars"]] <- NULL
+
   sim_settings_str <- if (length(sim_settings_list) > 0) {
     paste0(" |>\n\tsim_settings(", paste0(names(sim_settings_list), " = ", unname(sim_settings_list), collapse = ", "), ")")
   } else {
@@ -417,8 +426,8 @@ build_stockflow_code_ <- function(object, format_with_nse = FALSE) {
   }
 
   script <- sprintf(
-    "sfm <-\tstockflow()%s%s%s%s", sim_settings_str,
-    meta_str, var_str, func_str
+    "sfm <-\tstockflow()%s%s%s%s%s", sim_settings_str,
+    meta_str, var_str, func_str, vars_str
   )
 
   paste0(script, "\n")

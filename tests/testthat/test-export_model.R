@@ -196,6 +196,14 @@ test_that("export_model(format='sdbuildR') matches build_stockflow_code_() outpu
   expect_identical(out_new, out_old)
 })
 
+test_that("export_model(format='sdbuildR') gives code that works if `vars` is set", {
+  sfm <- stockflow("sir") |> sim_settings(vars = "infected", stop = 1)
+  script <- export_model(sfm, format = "sdbuildR")
+  again <- eval(parse(text = script))
+  expect_equal(again[["sim_settings"]][["vars"]], "infected")
+  expect_equal(as.data.frame(simulate(again)), as.data.frame(simulate(sfm)))
+})
+
 test_that("export_model(format='sdbuildR') writes .R file, appending extension", {
   sfm <- stockflow("sir")
   path <- tempfile(pattern = "stockflow_model")

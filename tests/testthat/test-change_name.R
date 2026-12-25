@@ -102,6 +102,16 @@ test_that("change_name() errors when model object passed as name", {
   expect_error(change_name(sfm, sfm, new_name = "B"), "passed where a variable name")
 })
 
+test_that("change_name() changes the variables to save", {
+  sfm <- stockflow() |>
+    stock(A, eqn = 1) |>
+    stock(B, eqn = 2) |>
+    sim_settings(vars = c("A", "B"), stop = 1) |>
+    change_name(B, new_name = "C")
+  expect_equal(sfm[["sim_settings"]][["vars"]], c("A", "C"))
+  expect_setequal(as.data.frame(simulate(sfm))[["variable"]], c("A", "C"))
+})
+
 test_that("change_name() errors on missing source variable (symbol and string)", {
   sfm <- stockflow()
 

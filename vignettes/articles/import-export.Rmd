@@ -76,13 +76,21 @@ sfm |>
 ```
 
 
+### Delays
+
+Insight Maker computes `Smooth()`, `SmoothN()`, `Delay1()`, `Delay3()` and `DelayN()` with stocks and flows that it does not show. In sdbuildR, these are part of the model, with names such as `sales_delay_stock`. The output of a simulation leaves these stocks out. To see all stocks, use:
+
+```{r eval=FALSE}
+sfm <- sim_settings(sfm, vars = NULL)
+```
+
 ### Limitations
 
 The equations of the model are translated to R. If something cannot be imported, a message tells you which variables it concerns, and the rest of the model is still imported. sdbuildR does not support:
 
 * Agent-based models and Causal Loop Diagrams.
 
-* Functions for delays and past values, such as `Delay1()`, `Smooth()` and `PastMean()`, and functions that interrupt the simulation, such as `Stop()`, `Pause()` and `Prompt()`. These stay in the equations as they are. Replace them with `update()` before simulating the model.
+* Functions that need the past values of a variable, such as `Delay()` and `PastMean()`, and functions that interrupt the simulation, such as `Stop()`, `Pause()` and `Prompt()`. These stay in the equations as they are. Replace them with `update()` before simulating the model.
 
 * Units, such as kilograms. Only times are converted to the time unit of the simulation: in a model in years, `{6 Months}` becomes `0.5`.
 

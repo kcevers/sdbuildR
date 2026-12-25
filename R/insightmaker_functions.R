@@ -78,6 +78,13 @@
   pulse(start, height = 1, width = 0, every = 0) ~ `{over time}`(pulse(times, start = start, height = height, width = width, repeat_interval = every)),
   ramp(start, finish, height = 1) ~ `{over time}`(ramp(times, start = start, finish = finish, height = height)),
 
+  # Delays
+  smooth(x, period, initial = ) ~ `{smooth}`(x, period, 1, initial),
+  smoothn(x, period, order, initial = ) ~ `{smooth}`(x, period, order, initial),
+  delay1(x, period, initial = ) ~ `{delay}`(x, period, 1, initial),
+  delay3(x, period, initial = ) ~ `{delay}`(x, period, 3, initial),
+  delayn(x, period, order, initial = ) ~ `{delay}`(x, period, order, initial),
+
   # Random numbers
   rand(min = , max = ) ~ runif(1, min, max),
   randnormal(mean = , sd = ) ~ rnorm(1, mean, sd),

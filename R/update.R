@@ -674,6 +674,13 @@
     }
   }
 
+  # Keep sim_settings(vars = ...) consistent
+  sim_vars <- object[["sim_settings"]][["vars"]]
+  idx <- match(sim_vars, old_name)
+  if (any(!is.na(idx))) {
+    object[["sim_settings"]][["vars"]][!is.na(idx)] <- new_name[stats::na.omit(idx)]
+  }
+
   # Update unit test references
   if (length(object[["unit_tests"]]) > 0L) {
     for (i in seq_along(object[["unit_tests"]])) {
