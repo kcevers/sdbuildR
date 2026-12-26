@@ -427,6 +427,13 @@ emit_julia_node <- function(node, var_names) {
     return(paste0(emit_julia_node(node[[1L]], var_names), "(", paste(items, collapse = ", "), ")"))
   }
 
+  # --- sapply(), vapply() and Filter() --------------------------------------
+  if (!is.null(fname) && fname %in% c("sapply", "vapply", "Filter")) {
+    node <- simplify_julia_map(node, fname)
+    fname <- rlang::call_name(node)
+    args <- as.list(node)[-1L]
+  }
+
   # --- Function calls -------------------------------------------------------
   # Other operators (e.g. %o%), and calls of anything but a function name
   # (e.g. (f)(x)), have no translation.

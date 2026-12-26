@@ -90,6 +90,13 @@ test_that("functions written in place, sapply() and lists translate", {
   expect_equal(conv("(function(x) x + 1)(2)"), "((x) -> begin\n    x .+ 1.0\nend)(2.0)")
   expect_equal(conv("sapply(v, function(x) x + 1)"), "map((x) -> begin\n    x .+ 1.0\nend, v)")
   expect_equal(conv("Filter(function(x) x > 1, v)"), "filter((x) -> begin\n    x .> 1.0\nend, v)")
+  expect_equal(conv("sapply(v, ceiling)"), "map((sdbuildR_i) -> begin\n    ceil.(sdbuildR_i)\nend, v)")
+  expect_equal(conv("vapply(v, function(x) x, numeric(1))"), conv("sapply(v, function(x) x)"))
+  # Extra arguments, in the order of the function
+  expect_equal(conv("sapply(v, function(x, a, b) a, b = 1, a = 2)"), conv("sapply(v, function(x, a, b) a, 2, 1)"))
+  expect_error(conv("sapply(v, function(x, a = 1, b = 2) b, b = 3)"), "first arguments")
+  expect_error(conv("sapply(v, sqrt, simplify = FALSE)"), "simplify")
+  expect_error(conv("sapply(v)"), "needs a vector and a function")
   expect_equal(conv("list(1, c(2, 3))"), "[1.0, [2.0, 3.0]]")
   expect_equal(conv("stop(\"no\")"), "error(\"no\")")
   expect_equal(conv("rem(a, b) + mod(a, b)"), "rem.(a, b) .+ mod.(a, b)")

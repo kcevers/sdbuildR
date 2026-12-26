@@ -183,6 +183,49 @@ emit_mapped_julia_call <- function(x, arg) {
 }
 
 
+#' Write the function of `sapply()`, `vapply()` or `Filter()` out in full
+#'
+#' As `sapply(x, function(i) f(i, 2))` for `sapply(x, f, 2)`, such that the call of `f`
+#' is translated like any other: `ceiling()` has another name in Julia, for example.
+#'
+#' @param node Call of one of these functions.
+#' @param fname Its name.
+#' @returns Call of `sapply()` or `Filter()` with two arguments.
+#' @noRd
+simplify_julia_map <- function(node, fname) {
+  args <- as.list(match.call(r_function(fname), node))[-1L]
+  parts <- if (fname == "Filter") c("f", "x") else c("X", "FUN")
+  if (!all(parts %in% names(args))) {
+    .ast_unsupported(sprintf("`%s()` needs a vector and a function.", fname))
+  }
+  settings <- intersect(names(args), c("simplify", "USE.NAMES"))
+  if (length(settings) > 0L) {
+    .ast_unsupported(sprintf("Argument `%s` of `%s()` is not supported in Julia equations.", settings[1L], fname))
+  }
+
+  which_fun <- if (fname == "Filter") "f" else "FUN"
+  fun <- args[[which_fun]]
+  if (is.character(fun)) fun <- as.name(fun)
+  extra <- args[!names(args) %in% c(parts, "FUN.VALUE")]
+  written_out <- is.call(fun) && identical(fun[[1L]], quote(`function`))
+  if (written_out && length(extra) > 0L) {
+    # In the order of the function, as Julia only has positions
+    definition <- as.function(c(as.list(fun[[2L]]), list(NULL)))
+    extra <- as.list(match.call(definition, as.call(c(list(quote(f), quote(sdbuildR_i)), extra))))[-c(1L, 2L)]
+    if (!identical(names(extra), names(formals(definition))[seq_along(extra) + 1L])) {
+      .ast_unsupported(sprintf("The extra arguments of `%s()` have to be the first arguments of its function, after the values.", fname))
+    }
+    names(extra) <- NULL
+    fun <- call("(", fun)
+  }
+  if (!written_out || length(extra) > 0L) {
+    body <- as.call(c(list(fun, quote(sdbuildR_i)), extra))
+    fun <- call("function", as.pairlist(alist(sdbuildR_i = )), body)
+  }
+  if (fname == "Filter") call("Filter", fun, args[["x"]]) else call("sapply", args[["X"]], fun)
+}
+
+
 #' Check that the arguments of a call can be given by position
 #'
 #' For the functions of which the default values are not written out: Julia would take
