@@ -49,6 +49,10 @@
   `infected -> new_infections -> infected`. `name` keeps only the loops through
   certain variables.
 
+* `import_desolve()` now also reads the scripts of `export_model(format = "deSolve")`,
+  and most other ways to write a deSolve model. Variables that go from one stock to
+  another are now imported as flows between them.
+
 * A failed unit test now says which variable did not behave as expected, when, and
   by how much, e.g. "infected first reaches 100 at time 2.45 (100.5)".
 
@@ -94,6 +98,9 @@
 
 * `import_insightmaker()` now asks to install the package xml2 if you don't have it.
 
+* The names of the variables in Insight Maker are now kept as labels, and the ranges
+  of sliders are added to `doc`.
+
 * `insightmaker_to_json()` now keeps the names of the variables, and includes macros
   and units.
 
@@ -130,6 +137,10 @@
 * With `sim_settings(vars = ...)`, `change_name()` and the code of
   `export_model(format = "sdbuildR")` failed.
 
+* A label or `doc` with double quotes gave an error in the diagram and in the code of
+  `export_model(format = "sdbuildR")`. In plots of simulations, `it's` was shown as
+  `it\'s`.
+
 * `plot()` of a `verify()` result failed for some selections with `test`, `label` or
   `status`.
 
@@ -145,6 +156,9 @@
     * named arguments in another order than in the function's definition were mixed
       up, e.g. in `round(digits = 1, x = y)`;
     * a custom function with the name of an R function, e.g. `beta()`, was ignored.
+
+* `sapply()` with extra arguments, as in `sapply(x, f, 2)`, and `vapply()` now work in
+  Julia.
 
 * Adaptive solvers in Julia, such as `Tsit5()`, now adapt their step size. They used
   fixed steps of `dt`, which could make a simulation blow up.

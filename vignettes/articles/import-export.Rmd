@@ -109,34 +109,23 @@ diagrams, and export to LaTeX equations.
 
 ### Supported pattern
 
-`import_desolve()` parses the canonical **deSolve** model convention:
-
-```r
-model <- function(t, state, parameters) {
-  with(as.list(c(state, parameters)), {
-    # intermediate calculations become auxiliary variables
-    aux_var <- <expression>
-    # d<VarName> assignments become net flows for stock VarName
-    dVarName <- <expression>
-    list(c(dVarName, ...))
-  })
-}
-```
+`import_desolve()` reads the model function, which returns a list with the rate of change of each state, in the order of `init`. The states become stocks and the parameters become constants. A variable that is added to one stock, or subtracted from one, becomes a flow, and other variables become auxiliaries.
 
 **Requirements:**
 
-- The function must have exactly the arguments `(t, state, parameters)`.
-- Variables must be accessed by name inside a `with(as.list(c(state, parameters)), {...})` block.
-- Derivatives must be written as `d<VarName> <- <expression>` where `VarName`
-  matches a name in `init`.
-- `times` must be evenly spaced — use `seq()`.
+- The first three arguments of the function are the time, the states and the parameters. Their names do not matter.
+- States and parameters are used by name: inside a `with(as.list(c(state, parameters)), {...})` block, or as `state[["S"]]`, `state["S"]` or `state$S`.
+- Each variable gets a value once, outside of `if` and `for`. Write `a <- if (S > 5) 1 else 2` instead of `if (S > 5) a <- 1 else a <- 2`.
+- `times` must be evenly spaced; use `seq()`.
+
+Functions that you defined yourself are imported too, and those made with `approxfun()` become lookups.
 
 ### Example: SIR epidemic model
 
 ```{r}
 sir_model <- function(t, state, parameters) {
   with(as.list(c(state, parameters)), {
-    SI <- beta * S * I / N # intermediate calculation → aux variable
+    SI <- beta * S * I / N # becomes a flow from S to I
     IR <- gamma * I
     dS <- -SI
     dI <- SI - IR
@@ -195,6 +184,8 @@ To generate a complete script for simulating a model with **deSolve**, use `form
 ```{r}
 script <- export_model(sfm, format = "deSolve")
 ```
+
+To turn such a script into a stock-and-flow model again, for example after someone changed it, run the script and use the objects it creates: `import_desolve(ode_func, constants, init, times, method = "euler")`. The `method` is at the end of the script.
 
 
 

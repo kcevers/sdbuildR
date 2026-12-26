@@ -101,7 +101,37 @@ For version 2.2.3 and before, see NEWS.md.
 * The loops have no label for reinforcing or balancing, as this can differ between
   simulations and change over time.
 
+## Importing from deSolve
+
+* `import_desolve()` can read the scripts of `export_model(format = "deSolve")`. It
+  only took functions with the arguments `(t, state, parameters)`, a `with()` block,
+  and derivatives called `d<name>`. Now:
+    * the rates of change are taken from the list that the function returns, in the
+      order of `init`, as deSolve does;
+    * the arguments can have any name, and states and parameters can be used as
+      `state[["S"]]`, `state["S"]`, `state$S` or `state[1]`;
+    * `params` can be a list or empty;
+    * functions of the user are imported as custom functions, and those made with
+      `stats::approxfun()` as lookups.
+
+* Variables that are added to one stock at most, and subtracted from one stock at most,
+  become flows between those stocks. They were auxiliaries, with a flow `net_<name>`
+  for each stock. A model that is exported and imported again has the same stocks and
+  flows as before (tested with all templates).
+
+* These stop with an error, as the import skipped them or used only the last value: a
+  variable or state that gets a new value, or gets one in an `if` or `for`, unless the
+  rates of change do not depend on it; and a `return()` before the end.
+
+* Numbers keep all their digits, and `dt` no longer has a rounding error, such as
+  0.0999999999999091 for `seq(1900, 2100, by = 0.1)`.
+
+* Names that are changed, such as `r.max`, are now changed in the equations too.
+
 ## Importing from Insight Maker
+
+* The label of each variable is its name in Insight Maker. For a variable with a
+  slider, `doc` has the range, e.g. "Slider in Insight Maker: from 0 to 0.5".
 
 * `import_insightmaker()` is rewritten. It now reads equations by the rules of
   Insight Maker instead of replacing pieces of text, and is about ten times as
