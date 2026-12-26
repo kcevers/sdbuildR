@@ -180,6 +180,39 @@ escape_html_ <- function(x) {
 }
 
 
+#' Draw a diagram again if Graphviz fails
+#'
+#' Graphviz sometimes fails to draw the arrows ("Pshortestpath failed"), because of
+#' rounding errors for certain sizes of the labels. It works with slightly larger
+#' labels: `quantum` rounds their sizes up, here to 0.05 inch.
+#'
+#' `retry_diagram()` does this in the browser, where Graphviz runs, and
+#' `diagram_to_svg()` when a diagram is exported.
+#'
+#' @param pl Diagram made with [DiagrammeR::grViz()].
+#' @returns The diagram, or a string with the SVG.
+#' @noRd
+#'
+retry_diagram <- function(pl) {
+  htmlwidgets::onRender(pl, "function(el, x, change) {
+    if (el.querySelector('svg')) return;
+    el.innerHTML = '';
+    x.diagram = x.diagram.replace(change[0], change[1]);
+    HTMLWidgets.widgets.find(w => w.name === 'grViz').renderValue(el, x);
+  }", data = unname(larger_labels_))
+}
+
+diagram_to_svg <- function(pl) {
+  # Before it fails, Graphviz gives warnings that mean nothing to the user
+  tryCatch(suppressWarnings(DiagrammeRsvg::export_svg(pl)), error = function(e) {
+    pl$x$diagram <- sub(larger_labels_[["from"]], larger_labels_[["to"]], pl$x$diagram, fixed = TRUE)
+    DiagrammeRsvg::export_svg(pl)
+  })
+}
+
+larger_labels_ <- c(from = "splines = true", to = "splines = true, quantum = 0.05")
+
+
 #' Escape characters that are special in quoted Graphviz strings
 #'
 #' @param x Character vector.

@@ -176,6 +176,21 @@ test_that("set_plot_font() reaches fonts set per-element (annotations, sliders, 
 })
 
 
+test_that("export_plot() gives a diagram the size that was asked for", {
+  skip_on_cran()
+  skip_if_not_installed("DiagrammeRsvg")
+  skip_if_not_installed("webshot2")
+  file <- withr::local_tempfile(fileext = ".png")
+  # A scrollbar in the browser took 15 pixels of the width
+  tryCatch(
+    export_plot(plot(stockflow("sir")), file, width = 300, height = 400, units = "px"),
+    error = function(e) skip("No browser to make the image")
+  )
+  # The width and height are at the start of a PNG file
+  size <- readBin(file, "integer", n = 6, size = 4, endian = "big")[5:6]
+  expect_equal(size, c(300, 400))
+})
+
 test_that("export_plot() validates font_family", {
   skip_on_cran()
 

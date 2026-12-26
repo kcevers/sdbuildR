@@ -251,6 +251,29 @@ test_that("prepare_labels leaves quotes as they are, and diagrams escape them", 
   expect_equal(escape_html_("a \"b\" 'c' <"), "a &quot;b&quot; &#39;c&#39; &lt;")
 })
 
+test_that("a diagram is drawn with larger labels if Graphviz fails", {
+  skip_if_not_installed("DiagrammeRsvg")
+  # Graphviz fails for these sizes of the labels
+  sfm <- stockflow() |>
+    stock(Dummy_Stock) |>
+    stock(In_Transit_Stock) |>
+    stock(Shipping_W_h_Stock, label = "Shipping W/h Stock") |>
+    flow(Load, eqn = Dummy_Stock, from = Shipping_W_h_Stock, to = In_Transit_Stock) |>
+    flow(Flow, eqn = Load, to = Dummy_Stock) |>
+    flow(Flow_1, eqn = 1, from = Dummy_Stock, label = "Flow") |>
+    flow(Production_in, eqn = 1, to = Shipping_W_h_Stock)
+  pl <- plot(sfm, show_eqn = FALSE)
+  suppressWarnings(expect_error(DiagrammeRsvg::export_svg(pl)))
+  expect_no_warning(svg <- diagram_to_svg(pl))
+  expect_match(svg, "</svg>", fixed = TRUE)
+
+  # Other diagrams stay the same. In the browser, the same change is made.
+  pl <- plot(stockflow("sir"))
+  expect_equal(diagram_to_svg(pl), DiagrammeRsvg::export_svg(pl))
+  expect_match(pl$x$diagram, larger_labels_[["from"]], fixed = TRUE)
+  expect_equal(pl$jsHooks$render[[1]]$data, unname(larger_labels_))
+})
+
 test_that("labels with special characters work in diagrams", {
   skip_if_not_installed("DiagrammeRsvg")
   label <- "A \"big\" & <old> one\\"

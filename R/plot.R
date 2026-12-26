@@ -231,13 +231,14 @@ export_diagram <- function(pl, file, format, width, height, close_browser = TRUE
       # preserves the aspect ratio, matching how the rsvg path fits the
       # diagram to the requested size.
       rlang::check_installed("DiagrammeRsvg", reason = "to export stock-and-flow diagrams to image files.")
-      svg <- inject_svg_webfont(DiagrammeRsvg::export_svg(pl), webfont)
+      svg <- inject_svg_webfont(diagram_to_svg(pl), webfont)
 
       temp_html <- tempfile(fileext = ".html")
       on.exit(remove_files(temp_html), add = TRUE)
       writeLines(paste0(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">",
-        "<style>body { margin: 0; padding: 0; } svg { width: 100vw; height: 100vh; }</style>",
+        # `block`: no room for text below the image, which gives a scrollbar
+        "<style>body { margin: 0; padding: 0; } svg { display: block; width: 100vw; height: 100vh; }</style>",
         "</head><body>", svg, "</body></html>"
       ), temp_html)
 
@@ -246,7 +247,7 @@ export_diagram <- function(pl, file, format, width, height, close_browser = TRUE
       ))
     } else if (format == "svg") {
       rlang::check_installed("DiagrammeRsvg", reason = "to export stock-and-flow diagrams to image files.")
-      svg <- DiagrammeRsvg::export_svg(pl)
+      svg <- diagram_to_svg(pl)
       writeLines(inject_svg_webfont(svg, webfont), file)
       return(invisible(file))
     } else {
@@ -261,7 +262,7 @@ export_diagram <- function(pl, file, format, width, height, close_browser = TRUE
 
   rlang::check_installed("DiagrammeRsvg", reason = "to export stock-and-flow diagrams to image files.")
 
-  temp <- charToRaw(DiagrammeRsvg::export_svg(pl))
+  temp <- charToRaw(diagram_to_svg(pl))
 
   if (format == "webp") {
     rsvg::rsvg_webp(temp, file, width = width, height = height)
@@ -1136,7 +1137,7 @@ plot.stockflow <- function(x,
     rank_statements
   )
 
-  pl <- DiagrammeR::grViz(viz_str)
+  pl <- retry_diagram(DiagrammeR::grViz(viz_str))
 
   apply_webfont(pl, font_family)
 }

@@ -141,6 +141,11 @@
   `export_model(format = "sdbuildR")`. In plots of simulations, `it's` was shown as
   `it\'s`.
 
+* `export_plot()` cut off a small part of diagrams on the right.
+
+* The diagram of a model sometimes failed with "Pshortestpath failed". It is now drawn
+  again with slightly larger labels.
+
 * `plot()` of a `verify()` result failed for some selections with `test`, `label` or
   `status`.
 

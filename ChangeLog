@@ -248,6 +248,14 @@ For version 2.2.3 and before, see NEWS.md.
 
 ## Bug fixes
 
+* `export_plot()` of a diagram with a web font, which is the default, cut off 15 pixels
+  on the right, because of a scrollbar in the browser that makes the image.
+
+* Graphviz fails to draw about 0.2% of diagrams ("Pshortestpath failed"), depending on
+  the sizes of the labels (14 of 7,400 diagrams with random labels). `plot()` and
+  `export_plot()` then draw the diagram again with the sizes of the labels rounded up
+  to 0.05 inch (`quantum`), which worked for all 14. Other diagrams do not change.
+
 * If `sim_settings(vars = ...)` is set, the code of
   `export_model(format = "sdbuildR")` works again, and `change_name()` also
   changes the name in `vars`. Before, both gave an error about a variable that is
