@@ -154,9 +154,12 @@ im_read_xml <- function(document) {
   row <- function(id_used) match(same_as[match(id_used, id)], id[is_element])
 
   allows_negative <- get("allownegatives")
+  note <- ifelse(is.na(get("note")), "", get("note"))
+  slider <- paste0("\nSlider in Insight Maker: from ", get("slidermin"), " to ", get("slidermax"))
+  note <- paste0(note, ifelse(is_true(get("showslider")), slider, ""))
   data <- lapply(strsplit(get("data"), ";", fixed = TRUE), strsplit, ",", fixed = TRUE)
   elements <- data.frame(
-    id = id, type = type, name = get("name"), note = get("note"),
+    id = id, type = type, name = get("name"), note = note,
     eqn = ifelse(type == "stock", get("initialvalue"), ifelse(type == "flow", get("flowrate"), get("equation"))),
     units = get("units"),
     non_negative = ifelse(nzchar(allows_negative) & !is.na(allows_negative),
@@ -281,7 +284,7 @@ im_check_type <- function(type, name) {
 
 # Clean up the elements, and split the data of the converters into points
 im_elements <- function(elements, data) {
-  elements$name <- trimws(im_decode(elements$name))
+  elements$name <- trimws(gsub("[[:space:]]+", " ", im_decode(elements$name)))
   elements$note <- im_plain_text(elements$note)
   elements$eqn <- trimws(im_decode(elements$eqn))
   # An element without an equation is 0

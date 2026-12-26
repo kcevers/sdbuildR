@@ -22,6 +22,8 @@
 #'
 #' Insight Maker models can be imported using a URL, Insight Maker file, or ModelJSON file. Ensure the URL refers to a public (not private) model. To download a model file from Insight Maker, first clone the model if it is not your own. Then, go to "Share" (top right), "Export", and "Download Insight Maker file" or "ModelJSON File".
 #'
+#' The name of each variable in Insight Maker becomes its label. If a variable has a slider in Insight Maker, the range of the slider is added to its `doc`.
+#'
 #' The equations are translated to R. What cannot be translated is reported in a warning, and the rest of the model is still imported:
 #' * Functions that sdbuildR does not have, such as `Delay()` and `PastMean()`, stay in the equation. Replace them with [update()] before simulating the model.
 #' * `Smooth()`, `SmoothN()`, `Delay1()`, `Delay3()` and `DelayN()` become stocks and flows, as in Insight Maker itself. The simulation output leaves these out. Use `sim_settings(sfm, vars = NULL)` to see all stocks.

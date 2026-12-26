@@ -20,6 +20,8 @@ Import a stock-and-flow model from \href{https://insightmaker.com/}{Insight Make
 \details{
 Insight Maker models can be imported using a URL, Insight Maker file, or ModelJSON file. Ensure the URL refers to a public (not private) model. To download a model file from Insight Maker, first clone the model if it is not your own. Then, go to "Share" (top right), "Export", and "Download Insight Maker file" or "ModelJSON File".
 
+The name of each variable in Insight Maker becomes its label. If a variable has a slider in Insight Maker, the range of the slider is added to its \code{doc}.
+
 The equations are translated to R. What cannot be translated is reported in a warning, and the rest of the model is still imported:
 \itemize{
 \item Functions that sdbuildR does not have, such as \code{Delay()} and \code{PastMean()}, stay in the equation. Replace them with \code{\link[=update]{update()}} before simulating the model.

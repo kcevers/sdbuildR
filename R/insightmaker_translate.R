@@ -34,6 +34,9 @@ im_translate <- function(model) {
   )
   for (i in c("doc", "from", "to", "source", "interpolation")) variables[[i]] <- im_field(m, i)
   for (i in c("xpts", "ypts")) variables[[i]] <- lapply(unname(m$rows), function(row) row[[i]] %||% NA)
+  # The names in Insight Maker. What the import added has no other name.
+  original <- match(variables$name, m$names)
+  variables$label <- ifelse(is.na(original), variables$name, model$elements$name[original])
   rownames(variables) <- NULL
 
   list(variables = variables, names = m$names, seed = m$seed, problems = m$problems)

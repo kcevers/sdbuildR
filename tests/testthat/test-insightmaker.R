@@ -301,6 +301,32 @@ test_that("flows that cannot be negative get nonnegative() around their equation
   expect_equal(unique(wide[["Below"]]), 0)
 })
 
+test_that("the names in Insight Maker become labels", {
+  skip_if_not_installed("xml2")
+  model <- import_insightmaker(file = xml_file(
+    xml_setting, xml_element("Stock", 10, "The &quot;big&quot;&#10;stock", InitialValue = "Smooth([k], 5)"), xml_variable
+  ))
+  expect_equal(variable(model, "k")[["label"]], "k")
+  expect_true("The \"big\" stock" %in% model[["variables"]][["label"]])
+
+  # Also after exporting the model
+  again <- eval(parse(text = export_model(model)))
+  expect_equal(again[["variables"]][["label"]], model[["variables"]][["label"]])
+})
+
+test_that("the range of a slider is in the doc of a variable", {
+  skip_if_not_installed("xml2")
+  slider <- function(id, name, show, note = "") {
+    xml_element("Variable", id, name, Equation = "1", Note = note, ShowSlider = show, SliderMin = "0", SliderMax = "0.5")
+  }
+  model <- import_insightmaker(file = xml_file(
+    xml_setting, xml_stock, slider(11, "a", "true"), slider(12, "b", "true", "A note"), slider(13, "c", "false")
+  ))
+  expect_equal(variable(model, "a")[["doc"]], "Slider in Insight Maker: from 0 to 0.5")
+  expect_equal(variable(model, "b")[["doc"]], "A note\nSlider in Insight Maker: from 0 to 0.5")
+  expect_equal(variable(model, "c")[["doc"]], "")
+})
+
 test_that("a message names the stocks that Insight Maker keeps from going below zero", {
   skip_if_not_installed("xml2")
   file <- xml_file(xml_setting, xml_element("Stock", 10, "The stock", InitialValue = "1", NonNegative = "true"))
