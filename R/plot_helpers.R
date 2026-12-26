@@ -143,9 +143,6 @@ prepare_labels <- function(names_df, wrap_width, format_label = FALSE, deduplica
     )
   }
 
-  # Escape single quotes for Graphviz/DiagrammeR compatibility
-  names_df[["label"]] <- gsub("'", "\\\\'", names_df[["label"]])
-
   # Text wrap to prevent long labels from squishing plots
   names_df[["label"]] <- str_wrap_(names_df[["label"]], width = wrap_width)
 
@@ -170,14 +167,29 @@ prepare_labels <- function(names_df, wrap_width, format_label = FALSE, deduplica
 #' Escape characters that are special in Graphviz HTML-like labels
 #'
 #' @param x Character vector.
-#' @returns Character vector with &, <, and > escaped.
+#' @returns Character vector with &, <, > and quotes escaped.
 #' @noRd
 #'
 escape_html_ <- function(x) {
   x <- gsub("&", "&amp;", x, fixed = TRUE)
   x <- gsub("<", "&lt;", x, fixed = TRUE)
   x <- gsub(">", "&gt;", x, fixed = TRUE)
-  x
+  x <- gsub("\"", "&quot;", x, fixed = TRUE)
+  # DiagrammeR turns single quotes into double quotes
+  gsub("'", "&#39;", x, fixed = TRUE)
+}
+
+
+#' Escape characters that are special in quoted Graphviz strings
+#'
+#' @param x Character vector.
+#' @returns Character vector with backslashes and quotes escaped.
+#' @noRd
+#'
+escape_dot_ <- function(x) {
+  x <- gsub("([\\\\\"])", "\\\\\\1", x)
+  # DiagrammeR turns single quotes into double quotes
+  gsub("'", "&#39;", x, fixed = TRUE)
 }
 
 
@@ -220,9 +232,6 @@ eqn_field_ <- function(type) {
 #' @noRd
 #'
 make_eqn_label <- function(type, label, eqn, eqn_font_size, eqn_col, wrap_width, italic = FALSE) {
-  # Labels arrive from prepare_labels() with single quotes escaped for quoted
-  # Graphviz strings; undo that escaping for HTML-like labels.
-  label <- gsub("\\'", "'", label, fixed = TRUE)
   label_html <- gsub("\n", "<BR/>", escape_html_(label), fixed = TRUE)
   if (italic) {
     label_html <- paste0("<I>", label_html, "</I>")

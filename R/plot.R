@@ -622,9 +622,8 @@ plot.stockflow <- function(x,
     df[["label"]] <- format_label_if_default(df[["name"]], df[["label"]])
   }
 
-  # Unwrapped, human-readable labels for tooltips (before wrapping/escaping).
-  # Single quotes are stripped so the labels are safe inside quoted DOT strings.
-  dict_label <- stats::setNames(gsub("'", "", df[["label"]], fixed = TRUE), df[["name"]])
+  # Unwrapped, human-readable labels for tooltips
+  dict_label <- stats::setNames(escape_dot_(df[["label"]]), df[["name"]])
 
   # Prepare and format labels using centralized helper
   df <- prepare_labels(df, wrap_width = wrap_width, format_label = FALSE, deduplicate = FALSE)
@@ -720,7 +719,7 @@ plot.stockflow <- function(x,
         make_eqn_label("stock", dict[stock_names], dict_eqn[stock_names], eqn_font_size, font_color, wrap_width)
       )
     } else {
-      stock_label <- sprintf("label='%s'", dict[stock_names])
+      stock_label <- sprintf("label='%s'", escape_dot_(dict[stock_names]))
     }
 
     stock_nodes <- sprintf(
@@ -748,7 +747,7 @@ plot.stockflow <- function(x,
         make_eqn_label("aux", dict[aux_names], dict_eqn[aux_names], eqn_font_size, font_color, wrap_width)
       )
     } else {
-      aux_xlabel <- sprintf("xlabel='%s'", dict[aux_names])
+      aux_xlabel <- sprintf("xlabel='%s'", escape_dot_(dict[aux_names]))
     }
 
     aux_nodes <- sprintf(
@@ -773,7 +772,7 @@ plot.stockflow <- function(x,
     } else {
       # Format labels: convert \n to <BR/> and add italics
       formatted_labels <- vapply(dict[const_names], function(label) {
-        label_with_html_breaks <- gsub("\n", "<BR/>", label, fixed = TRUE)
+        label_with_html_breaks <- gsub("\n", "<BR/>", escape_html_(label), fixed = TRUE)
         paste0("<I>", label_with_html_breaks, "</I>")
       }, character(1), USE.NAMES = FALSE)
     }
@@ -943,7 +942,7 @@ plot.stockflow <- function(x,
         make_eqn_label("flow", dict[flow_names], dict_eqn[flow_names], eqn_font_size, font_color, wrap_width)
       )
     } else {
-      flow_label <- sprintf("label='%s'", dict[flow_names])
+      flow_label <- sprintf("label='%s'", escape_dot_(dict[flow_names]))
     }
 
     flow_nodes <- sprintf(

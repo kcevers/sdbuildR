@@ -204,6 +204,19 @@ test_that("export_model(format='sdbuildR') gives code that works if `vars` is se
   expect_equal(as.data.frame(simulate(again)), as.data.frame(simulate(sfm)))
 })
 
+test_that("export_model(format='sdbuildR') keeps quotes and backslashes in text", {
+  text <- "A \"quote\", a \\ and\na new line"
+  sfm <- stockflow() |>
+    stock(S, eqn = 1, label = text, doc = text) |>
+    custom_func(f, eqn = function(x) x, doc = text) |>
+    meta(name = text)
+  again <- eval(parse(text = export_model(sfm, format = "sdbuildR")))
+  for (column in c("label", "doc")) {
+    expect_equal(again[["variables"]][[column]], sfm[["variables"]][[column]])
+  }
+  expect_equal(again[["meta"]][["name"]], text)
+})
+
 test_that("export_model(format='sdbuildR') writes .R file, appending extension", {
   sfm <- stockflow("sir")
   path <- tempfile(pattern = "stockflow_model")

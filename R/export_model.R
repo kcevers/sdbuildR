@@ -294,7 +294,7 @@ build_stockflow_code_ <- function(object, format_with_nse = FALSE) {
         } else if (!is.character(val)) {
           paste0(nm, " = ", val)
         } else {
-          paste0(nm, " = \"", val, "\"")
+          paste0(nm, " = ", encodeString(val, quote = "\""))
         }
       }, character(1))
 
@@ -324,7 +324,7 @@ build_stockflow_code_ <- function(object, format_with_nse = FALSE) {
   h <- lapply(h, function(z) {
     if (is.character(z) |
       inherits(z, "POSIXt")) {
-      paste0("\"", z, "\"")
+      encodeString(as.character(z), quote = "\"")
     } else {
       z
     }
@@ -412,7 +412,7 @@ build_stockflow_code_ <- function(object, format_with_nse = FALSE) {
             # variable cross-reference: bare symbol (NSE) or quoted string
             paste0(nm, " = ", fmt_nse(val))
           } else if (is.character(val)) {
-            paste0(nm, " = \"", val, "\"")
+            paste0(nm, " = ", encodeString(val, quote = "\""))
           } else {
             paste0(nm, " = ", val)
           }

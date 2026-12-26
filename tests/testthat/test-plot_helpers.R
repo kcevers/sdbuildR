@@ -236,7 +236,7 @@ test_that("prepare_labels does not wrap when width is large", {
   expect_false(grepl("\n", result$label))
 })
 
-test_that("prepare_labels escapes single quotes for Graphviz", {
+test_that("prepare_labels leaves quotes as they are, and diagrams escape them", {
   names_df <- data.frame(
     name = "var",
     label = "Label with 'quotes'",
@@ -245,8 +245,24 @@ test_that("prepare_labels escapes single quotes for Graphviz", {
 
   result <- prepare_labels(names_df, wrap_width = 25)
 
-  # Single quotes should be escaped
-  expect_true(grepl("\\\\'", result$label))
+  # A legend shows the label as it is
+  expect_equal(result$label, "Label with 'quotes'")
+  expect_equal(escape_dot_("a \"b\" 'c' \\"), "a \\\"b\\\" &#39;c&#39; \\\\")
+  expect_equal(escape_html_("a \"b\" 'c' <"), "a &quot;b&quot; &#39;c&#39; &lt;")
+})
+
+test_that("labels with special characters work in diagrams", {
+  skip_if_not_installed("DiagrammeRsvg")
+  label <- "A \"big\" & <old> one\\"
+  sfm <- stockflow() |>
+    stock(S, eqn = 1, label = label) |>
+    constant(k, eqn = 1, label = label) |>
+    aux(a, eqn = k, label = label) |>
+    flow(f, eqn = a, to = S, label = label)
+  for (show_eqn in c(TRUE, FALSE)) {
+    svg <- DiagrammeRsvg::export_svg(plot(sfm, show_eqn = show_eqn, show_constants = TRUE))
+    expect_match(svg, "&quot;big&quot; &amp;", fixed = TRUE)
+  }
 })
 
 # ============================================================================
