@@ -25,9 +25,11 @@ tests, which appear with \code{status = "skip"}). Each entry has \code{label},
 \code{expr_str}, \code{conditions}, \code{status}, \code{error_type}, \code{message}, and \code{outcome}.}
 \item{object}{The \code{stockflow} model the tests were run against.}
 \item{sims}{Nested list of \code{simulate_stockflow} objects used internally by
-\code{\link[=plot.verify_stockflow]{plot.verify_stockflow()}}. Always present (never \code{NULL}).}
+\code{\link[=plot.verify_stockflow]{plot.verify_stockflow()}}, one per condition of the active tests. Always
+present (never \code{NULL}).}
 \item{condition}{Named integer vector mapping each test label to its condition
-index. Used internally by \code{\link[=plot.verify_stockflow]{plot.verify_stockflow()}}.}
+index. \code{NA} for inactive tests, which are not simulated, unless an active
+test has the same conditions. Used internally by \code{\link[=plot.verify_stockflow]{plot.verify_stockflow()}}.}
 \item{n_conditions}{Number of unique simulation conditions.}
 \item{test_indices}{Integer vector of the original 1-based test numbers that
 were run (as shown by \code{\link[=unit_tests]{unit_tests()}}). Equal to \code{seq_along(results)} when

@@ -202,6 +202,17 @@ skip_if_julia_not_ready <- function() {
 local_future_multisession_or_skip <- function(workers = 2L) {
   testthat::skip_on_cran()
 
+  # Workers are new R sessions that load sdbuildR from the library. After
+  # devtools::load_all() that is another copy than the one under test: the
+  # workers would run its code, and its .onLoad() may set up a Julia
+  # environment. R CMD check tests the installed copy, so these tests run there.
+  installed <- find.package("sdbuildR", lib.loc = .libPaths(), quiet = TRUE)
+  loaded <- getNamespaceInfo("sdbuildR", "path")
+  if (length(installed) == 0L ||
+    !identical(normalizePath(installed[[1]]), normalizePath(loaded))) {
+    testthat::skip("future workers would load the installed sdbuildR, not the code under test")
+  }
+
   tryCatch(
     {
       future::plan(future::multisession, workers = workers)
@@ -344,7 +355,7 @@ expect_stock_indices_aligned <- function(sfm) {
   stocks <- sfm[["variables"]][sfm[["variables"]][["type"]] == "stock", ]
   expect_equal(
     stocks[["sum_name"]],
-    paste0("dSdt[", seq_len(nrow(stocks)), "]"),
+    sprintf("dSdt[%d]", seq_len(nrow(stocks))),
     info = paste0(
       "Stock dSdt[] indices must match state-vector order. Stocks: ",
       paste(stocks[["name"]], collapse = ", ")
@@ -842,9 +853,12 @@ ready_julia <- function() {
 # Julia function it dispatches to. Literal arguments are used throughout so no
 # variable binding into Julia is required.
 expect_r_julia_equal <- function(expr, tolerance = 1e-9, var_names = character(0)) {
-  r_val <- eval(parse(text = expr), envir = globalenv())
-  jl_code <- decode_unicode(convert_equations_julia("aux", "z", expr, var_names)[["eqn"]])
-  jl_val <- julia_eval(jl_code)
+  # In sdbuildR's namespace, as in simulate(): not all helpers are exported
+  r_val <- eval(parse(text = expr), envir = asNamespace("sdbuildR"))
+  jl_code <- decode_unicode(convert_equations_julia("aux", "z", expr, var_names))
+  # JuliaConnectoR returns a BitArray (e.g. from .&) as a proxy, an Array{Bool}
+  # as a logical vector
+  jl_val <- julia_eval(paste0("let v = (", jl_code, "); v isa BitArray ? Array{Bool}(v) : v end"))
   expect_equal(r_val, jl_val, tolerance = tolerance, info = paste0(expr, "  ->  ", jl_code))
 }
 

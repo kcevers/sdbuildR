@@ -18,8 +18,6 @@ sim_settings(
   language = "R",
   only_stocks = TRUE,
   vars = NULL,
-  keep_nonnegative_stock = FALSE,
-  keep_nonnegative_flow = TRUE,
   save_sims = FALSE,
   central = c("mean", "median"),
   spread = "quantile",
@@ -30,7 +28,11 @@ sim_settings(
 \arguments{
 \item{object}{Stock-and-flow model, object of class \code{\link{stockflow}}.}
 
-\item{method}{Integration method. Defaults to \code{"euler"}.}
+\item{method}{Integration method; see \code{\link[=sim_methods]{sim_methods()}} for the options. The
+fixed-step methods (\code{"euler"}, \code{"rk2"}, \code{"rk4"}) take steps of exactly
+\code{dt}; all other methods adapt their step size, taking steps of at most
+\code{dt} (smaller where needed) with relative and absolute tolerances of
+\code{1e-6}, in both R and Julia. Defaults to \code{"euler"}.}
 
 \item{start}{Start time of simulation. Defaults to \code{0}.}
 
@@ -76,12 +78,6 @@ Use this to keep selected flows or auxiliaries without saving every model
 variable. If specified, this overrides \code{only_stocks}. Pass \code{NULL}, \code{""},
 or an empty character vector to clear a previous \code{vars} setting.}
 
-\item{keep_nonnegative_stock}{If \code{TRUE}, keeps original non-negativity setting
-of stocks. Defaults to \code{FALSE}.}
-
-\item{keep_nonnegative_flow}{If \code{TRUE}, keeps original non-negativity setting
-of flows. Defaults to \code{TRUE}.}
-
 \item{save_sims}{If \code{TRUE}, individual simulations are retained in
 \code{\link[=ensemble]{ensemble()}} output. Defaults to \code{FALSE}.}
 
@@ -104,8 +100,8 @@ no spread). Defaults to \code{"quantile"}. Can be overridden per call via the
 Defaults to \code{c(0.025, 0.975)}. Can be overridden per call via the
 \code{quantiles} argument of \code{\link[=ensemble]{ensemble()}}.}
 
-\item{...}{Reserved for future use. Passing unknown arguments (including the
-removed \code{save_at} and \code{save_n}) raises an error.}
+\item{...}{Not used. Unknown (e.g. misspelled) arguments raise an error that
+suggests the closest valid argument.}
 }
 \value{
 A stock-and-flow model object of class \code{\link{stockflow}}
@@ -115,6 +111,18 @@ Simulation specifications are the settings that determine how the model is
 simulated, such as the integration method (i.e., solver), start and stop time,
 and timestep. Modify these specifications for an existing stock-and-flow model.
 }
+\section{Random noise in flows}{
+
+Random functions such as \code{rnorm()} in a flow are drawn anew at every
+evaluation of the model equations. To add white noise with intensity \code{sigma}
+to a flow, write \code{sigma * rnorm(1) / sqrt(dt)}: with \code{method = "euler"} this
+is the Euler-Maruyama scheme, so the size of the noise does not depend on
+\code{dt}. Without the \verb{/ sqrt(dt)}, the noise shrinks as \code{dt} gets smaller. Use
+\code{method = "euler"} for such models: higher-order and adaptive methods
+evaluate the equations several times per step, each time with a new random
+draw, which changes the amount of noise.
+}
+
 \examples{
 sfm <- stockflow("predator_prey") |>
   sim_settings(start = 0, stop = 50, dt = 0.1)

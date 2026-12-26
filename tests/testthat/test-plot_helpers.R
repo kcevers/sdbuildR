@@ -318,12 +318,16 @@ test_that("extract_plot_params overrides defaults with provided values", {
   expect_equal(result$ylab, "Y") # Not overridden
 })
 
-test_that("extract_plot_params ignores unknown parameters in defaults", {
+test_that("extract_plot_params rejects unknown parameters", {
   defaults <- list(main = "Title", xlab = "X")
-  dots <- list(main = "New", unknown_param = "value")
 
-  result <- extract_plot_params(dots, defaults)
+  expect_error(
+    extract_plot_params(list(main = "New", unknown_param = "value"), defaults),
+    "unknown_param"
+  )
 
+  # xlim and ylim pass through without being in the defaults.
+  result <- extract_plot_params(list(main = "New", xlim = c(0, 1)), defaults)
   expect_equal(result$main, "New")
   expect_equal(length(names(result)), 2) # Only defaults
 })

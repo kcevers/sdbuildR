@@ -10,7 +10,6 @@ test_that("update() creates variables with defaults", {
   expect_equal(vars[["type"]], "stock")
   expect_equal(vars[["eqn"]], "0")
   expect_equal(vars[["label"]], "Population")
-  expect_false(vars[["non_negative"]])
 })
 
 
@@ -22,9 +21,6 @@ test_that("update() validates inputs and basic errors", {
 
   # invalid doc type
   expect_error(update(sfm, "D", type = "stock", doc = 1L), "must be")
-
-  # invalid non_negative type
-  expect_error(update(sfm, "E", type = "stock", non_negative = "no"), "must be")
 })
 
 
@@ -202,6 +198,58 @@ test_that("update() supports bulk add via data frame and validates df", {
 })
 
 
+test_that("a data frame gives the same model as adding the variables one by one", {
+  df <- data.frame(
+    type = factor(c("constant", "stock", "flow", "lookup", "flow", "aux", "lookup", "stock")),
+    name = c("k", "S", "out", "curve", "In", "x", "curve2", "P"),
+    eqn = c("2", "5", "S * 0.1", NA, "curve(x)", "k + S", NA, NA),
+    to = c(NA, NA, NA, NA, "S", NA, NA, NA),
+    from = c(NA, NA, "S", NA, NA, NA, NA, NA),
+    label = c("K", NA, NA, NA, "Inflow", NA, NA, NA),
+    source = c(NA, NA, NA, "S", NA, NA, NA, NA),
+    interpolation = c(NA, NA, NA, "constant", NA, NA, NA, NA)
+  )
+  df$xpts <- list(NA, NA, NA, 1:3, NA, NA, "0, 5", NA)
+  df$ypts <- list(NA, NA, NA, c(2, 4, 3), NA, NA, "1, 2", NA)
+
+  expected <- stockflow() |>
+    constant(k, eqn = 2, label = "K") |>
+    stock(S, eqn = 5) |>
+    flow(out, eqn = S * 0.1, from = S) |>
+    lookup(curve, xpts = 1:3, ypts = c(2, 4, 3), source = S, interpolation = "constant") |>
+    flow(In, eqn = curve(x), to = S, label = "Inflow") |>
+    aux(x, eqn = k + S) |>
+    lookup(curve2, xpts = "0, 5", ypts = "1, 2") |>
+    stock(P)
+  by_name <- function(object) {
+    vars <- as.data.frame(object)
+    vars <- vars[order(vars[["name"]]), ]
+    rownames(vars) <- NULL
+    vars
+  }
+  expect_equal(by_name(update(stockflow(), df = df)), by_name(expected))
+})
+
+test_that("a data frame can have several rows for a variable", {
+  df <- data.frame(
+    type = c("stock", "constant", "stock"), name = c("S", "k", "S"),
+    eqn = c("1", "2", "3"), label = c("The stock", NA, NA)
+  )
+  vars <- as.data.frame(update(stockflow(), df = df), properties = c("name", "eqn", "label"))
+  # The last row changes the equation, and keeps the label
+  expect_equal(vars[["eqn"]][vars[["name"]] == "S"], "3")
+  expect_equal(vars[["label"]][vars[["name"]] == "S"], "The stock")
+  expect_equal(nrow(vars), 2)
+})
+
+test_that("every row of a data frame needs a type", {
+  for (type in list(c("stock", NA), c("stock", ""), NA)) {
+    df <- data.frame(type = type, name = c("S", "k"))
+    expect_error(update(stockflow(), df = df), "needs a .*type")
+  }
+})
+
+
 test_that("update() warns when inappropriate properties are supplied", {
   sfm <- stockflow()
   expect_warning(
@@ -211,12 +259,18 @@ test_that("update() warns when inappropriate properties are supplied", {
 })
 
 
-test_that("update() handles doc, non_negative lengths", {
-  sfm <- stockflow()
-  sfm <- update(sfm, c("A", "B"), type = c("stock", "stock"), doc = c("d1", "d2"), non_negative = c(TRUE, FALSE))
-  vars <- as.data.frame(sfm)
-  expect_true(vars[vars[["name"]] == "A", "non_negative"])
-  expect_false(vars[vars[["name"]] == "B", "non_negative"])
+test_that("update() takes a doc for each variable", {
+  vars <- as.data.frame(update(stockflow(), c("A", "B"), type = c("stock", "stock"), doc = c("d1", "d2")))
+  expect_equal(vars[["doc"]], c("d1", "d2"))
+})
+
+test_that("variables can be added to a model saved in an earlier version, which has other columns", {
+  sfm <- stock(stockflow(), A, eqn = 1)
+  sfm[["variables"]][["non_negative"]] <- FALSE
+  sfm[["sim_settings"]][["keep_nonnegative_flow"]] <- TRUE
+  sfm <- flow(update(sfm, A, eqn = 2), f, eqn = A, to = A)
+  expect_equal(as.data.frame(sfm)[["name"]], c("A", "f"))
+  expect_successful_simulation(sfm)
 })
 
 
@@ -333,7 +387,7 @@ test_that("stock() creates a stock and forwards all parameters", {
   sfm <- stockflow()
   sfm <- stock(sfm, "Pop",
     eqn = "100",
-    label = "Population", doc = "total pop", non_negative = TRUE
+    label = "Population", doc = "total pop"
   )
 
   v <- as.data.frame(sfm)
@@ -343,14 +397,12 @@ test_that("stock() creates a stock and forwards all parameters", {
   expect_equal(v[["eqn"]], "100")
   expect_equal(v[["label"]], "Population")
   expect_equal(v[["doc"]], "total pop")
-  expect_true(v[["non_negative"]])
 })
 
 test_that("flow() creates a flow and forwards to/from", {
   sfm <- stockflow() |> stock(c("S1", "S2"))
   sfm <- flow(sfm, "F1",
-    eqn = "S1 * 0.5", from = "S1", to = "S2",
-    non_negative = TRUE
+    eqn = "S1 * 0.5", from = "S1", to = "S2"
   )
 
   v <- sfm[["variables"]]
@@ -359,7 +411,6 @@ test_that("flow() creates a flow and forwards to/from", {
   expect_equal(f[["eqn"]], "S1 * 0.5")
   expect_equal(f[["from"]], "S1")
   expect_equal(f[["to"]], "S2")
-  expect_true(f[["non_negative"]])
 })
 
 test_that("auxiliary() creates an aux and forwards parameters", {
@@ -706,4 +757,27 @@ test_that("change_name() updates multiple renames in unit tests simultaneously",
 
   # condition key should be renamed
   expect_equal(names(ut[["conditions"]]), "beta")
+})
+
+
+test_that("stocks drop flows that moved away, lost their stock or changed type", {
+  sfm <- stockflow() |>
+    stock("A", eqn = 1) |>
+    stock("B", eqn = 2) |>
+    flow("f", eqn = 0.1, to = "A") |>
+    flow("g", eqn = 0.2, from = "B")
+  flows_of <- function(m, stock, direction) {
+    m[["variables"]][[direction]][[which(m[["variables"]][["name"]] == stock)]] %||% character(0)
+  }
+
+  moved <- update(sfm, "f", to = "B")
+  expect_equal(flows_of(moved, "A", "inflow"), character(0))
+  expect_equal(flows_of(moved, "B", "inflow"), "f")
+  expect_equal(moved[["variables"]][moved[["variables"]][["name"]] == "A", "sum_eqn"], "0")
+
+  cut <- update(sfm, "g", from = "")
+  expect_equal(flows_of(cut, "B", "outflow"), character(0))
+
+  aux <- change_type(sfm, "f", new_type = "aux")
+  expect_equal(flows_of(aux, "A", "inflow"), character(0))
 })

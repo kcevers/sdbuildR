@@ -31,5 +31,5 @@
       -- Stock-and-Flow Unit Test Results --------------------------------------------
       0/1 test passed.
       x 1. S is zero
-        Expected: TRUE Actual: FALSE
+        S first differs from 0 at time 0 (by 29.47).
 

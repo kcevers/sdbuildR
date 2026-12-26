@@ -1,6 +1,6 @@
 Package: sdbuildR
 Title: An Accessible Interface for Stock-and-Flow Modelling
-Version: 2.2.3
+Version: 2.2.3.9000
 Authors@R: c(
     person("Kyra Caitlin", "Evers", , "kyra.c.evers@gmail.com", role = c("aut", "cre", "cph"),
            comment = c(ORCID = "0000-0001-6890-3482")),
@@ -31,7 +31,7 @@ Imports:
     future.apply,
     htmltools,
     htmlwidgets,
-    igraph,
+    igraph (>= 2.2.0),
     jsonlite,
     JuliaConnectoR,
     plotly,
@@ -39,11 +39,9 @@ Imports:
     rlang,
     stringi,
     stringr,
-    textutils,
     tools,
     utils,
-    withr,
-    xml2
+    withr
 Suggests:
     callr,
     gt,
@@ -55,7 +53,8 @@ Suggests:
     testthat (>= 3.0.0),
     this.path,
     webshot2,
-    bslib
+    bslib,
+    xml2
 Config/Needs/website: rmarkdown, lavaan, shiny
 Config/testthat/edition: 3
 Encoding: UTF-8

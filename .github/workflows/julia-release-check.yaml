@@ -1,0 +1,146 @@
+# Run R CMD check against every new stable Julia release, so a release that
+# breaks sdbuildR shows up as a GitHub issue before users run into it.
+#
+# GitHub cannot trigger a workflow on releases in another repository, so this
+# checks Julia's version list once a day. Each release is tested once: the
+# workflow opens an issue titled "Julia <version> released" with the result,
+# and skips any version that already has such an issue (open or closed).
+#
+# To test a specific version (e.g. a release candidate), run the workflow by
+# hand from the Actions tab and enter the version.
+#
+# Note: scheduled workflows only run from the default branch, and GitHub
+# pauses them in public repositories after 60 days without any activity. The
+# first step below works against that; if the workflow does get paused anyway,
+# re-enable it in the Actions tab.
+on:
+  schedule:
+    - cron: '17 5 * * *' # daily at 05:17 UTC
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Julia version to test (empty: newest stable release)'
+        required: false
+        default: ''
+
+name: julia-release-check.yaml
+
+permissions: read-all
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # to re-enable this workflow
+      issues: read # to look up which releases were tested
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+      new: ${{ steps.find.outputs.new }}
+    steps:
+      # Re-enabling an active workflow is reported to reset GitHub's 60-day
+      # inactivity timer. GitHub does not document this, so it is a best effort
+      # that never fails the run. (`gh workflow enable` refuses workflows that
+      # are already enabled, hence the API call.)
+      - name: Keep the schedule alive
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/julia-release-check.yaml/enable"
+        shell: bash
+
+      - name: Find newest Julia release
+        id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            # A manual run always tests the requested version.
+            version="$REQUESTED"
+            new=true
+          else
+            version=$(curl -fsSL https://julialang-s3.julialang.org/bin/versions.json |
+              python3 -c 'import json,sys; v=json.load(sys.stdin); s=[k for k,x in v.items() if x.get("stable")]; print(max(s, key=lambda k: tuple(map(int, k.split(".")))))')
+            title="Julia $version released"
+            seen=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all \
+              --search "\"$title\" in:title" --json title \
+              --jq "[.[] | select(.title == \"$title\")] | length")
+            if [ "$seen" -eq 0 ]; then new=true; else new=false; fi
+          fi
+          echo "Julia $version (untested: $new)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+  check:
+    needs: detect
+    if: needs.detect.outputs.new == 'true'
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} (Julia ${{ needs.detect.outputs.version }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      R_KEEP_PKG_SOURCE: yes
+      NOT_CRAN: "true"
+      SDBUILDR_INSTALL_JULIA_ENV: "true"
+      SDBUILDR_CREATE_TEST_FIGS: "true"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck
+          needs: check
+
+      - name: Set up Julia
+        uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ needs.detect.outputs.version }}
+
+      - name: Print Julia version
+        run: julia --version
+        shell: bash
+
+      - uses: r-lib/actions/check-r-package@v2
+        with:
+          upload-snapshots: true
+          build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+
+  report:
+    needs: [detect, check]
+    # Report pass or fail, but not a cancelled run: that one is retried tomorrow.
+    if: always() && needs.detect.outputs.new == 'true' && needs.check.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue with the result
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.detect.outputs.version }}
+          RESULT: ${{ needs.check.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$RESULT" = "success" ]; then
+            verdict="R CMD check passes with Julia $VERSION on Ubuntu, Windows and macOS. If you want CI to use it, update the pinned Julia version in R-CMD-check.yaml, julia-packages-check.yaml, pkgdown.yaml and test-coverage.yaml."
+          else
+            verdict="R CMD check with Julia $VERSION: **$RESULT**. sdbuildR may not work with this release; see the logs."
+          fi
+          body=$(printf '%s\n\nRun: %s\n' "$verdict" "$RUN_URL")
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Julia $VERSION released" --body "$body"
+        shell: bash

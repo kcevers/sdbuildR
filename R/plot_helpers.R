@@ -341,11 +341,20 @@ plotly_theme <- function(font_family = getOption("sdbuildR.font_family", default
 #' @param defaults Named list of default values for optional parameters.
 #'   Keys should match parameter names (e.g., "main", "xlab", "ylab").
 #'
+#' @param call Environment of the plot method, for the error message. Unknown
+#'   arguments in `dots` (anything other than the defaults, `xlim` and `ylim`)
+#'   are an error, with a suggestion from the method's own arguments.
+#'
 #' @returns List with finalized parameter values, using provided values from dots
 #'   where available, otherwise defaults.
 #' @noRd
 #'
-extract_plot_params <- function(dots, defaults) {
+extract_plot_params <- function(dots, defaults, call = rlang::caller_env()) {
+  check_unknown_args(names(dots) %||% rep("", length(dots)), "plot",
+    valid = names(formals(sys.function(sys.parent()))),
+    allowed = c(names(defaults), "xlim", "ylim"),
+    call = call
+  )
   result <- defaults
 
   for (name in names(defaults)) {
@@ -599,59 +608,6 @@ generate_colors <- function(n_vars, colors = NULL, palette = "Dark 2") {
   generated <- toupper(substr(generated, 1, 7))
 
   generated[seq_len(n_vars)]
-}
-
-
-#' Generate or validate line widths for variables
-#'
-#' Centralize line-width handling: recycle a single value across variables or
-#' validate a custom vector, mirroring \code{\link{generate_colors}}.
-#'
-#' @param n_vars Integer, number of variables needing line widths.
-#' @param line_width Numeric, either a single value applied to all variables or a
-#'   vector with one value per variable, or NULL to use \code{default}.
-#' @param default Numeric, the line width used when \code{line_width} is NULL.
-#'   Defaults to 2 (plotly's default).
-#' @param arg Character, the argument name used in error messages. Defaults to
-#'   "line_width".
-#'
-#' @returns Numeric vector of line widths (length = n_vars).
-#' @noRd
-#'
-generate_line_width <- function(n_vars, line_width = NULL, default = 2,
-                                arg = "line_width") {
-  if (is.null(line_width)) {
-    return(rep(default, n_vars))
-  }
-
-  if (!is.numeric(line_width)) {
-    cli::cli_abort(c(
-      "x" = "Invalid {.arg {arg}} argument.",
-      "i" = "The {.arg {arg}} argument must be {.cls numeric}."
-    ))
-  }
-
-  if (any(line_width <= 0)) {
-    cli::cli_abort(c(
-      "x" = "Invalid {.arg {arg}} argument.",
-      "i" = "All {.arg {arg}} values must be positive."
-    ))
-  }
-
-  # A single value is recycled across all variables.
-  if (length(line_width) == 1) {
-    return(rep(unname(line_width), n_vars))
-  }
-
-  if (length(line_width) < n_vars) {
-    cli::cli_abort(c(
-      "x" = "Insufficient line widths provided.",
-      "i" = "The {.arg {arg}} vector has length {.val {length(line_width)}}, but {.val {n_vars}} variables need line widths.",
-      ">" = "Provide a single value, {.val {n_vars}} values, or omit {.arg {arg}}."
-    ))
-  }
-
-  unname(line_width[seq_len(n_vars)])
 }
 
 

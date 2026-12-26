@@ -33,7 +33,7 @@
 A data.frame with one row per model component.
 Common columns include \code{type} (component type), \code{name} (variable name),
 \code{eqn} (equation), and \code{label} (descriptive label). Additional columns may include \code{to}, \code{from},
-\code{non_negative}, and others depending on variable types. The exact columns returned
+and others depending on variable types. The exact columns returned
 depend on the \code{type} and \code{properties} arguments. Returns an empty data.frame
 if no components match the filters.
 }

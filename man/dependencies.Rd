@@ -26,4 +26,7 @@ sfm <- stockflow("sir")
 dependencies(sfm)
 
 }
+\seealso{
+\code{\link[=feedback_loops]{feedback_loops()}}
+}
 \concept{build}

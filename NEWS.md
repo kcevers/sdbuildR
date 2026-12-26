@@ -1,3 +1,171 @@
+# sdbuildR (development version)
+
+## Breaking changes
+
+* Misspelled or unknown arguments now give an error with a suggestion ("Did you
+  mean `eqn`?"), instead of being ignored. In `update()`, all arguments after
+  `type` must now be named.
+
+* `simulate()` and `ensemble()` now stop with an error when the simulation fails,
+  and name the equation that caused it where possible. Before, they gave a
+  warning and returned an object with `success = FALSE`.
+
+* Variable names can now be computed, e.g. `constant(sfm, paste0("k", i), eqn = 1)`
+  in a loop. To use the value of an R object as a name or equation, put `!!` in
+  front of it, e.g. `stock(sfm, !!nm)`; a warning tells you if you may have
+  forgotten this.
+
+* In `stockflow()`, `version` needs quotes, e.g. `version = "v1.0.0"`, and can now
+  also be an R object.
+
+* With the same seed, models with random numbers can give other values than before:
+  in ensembles, in Julia, and for saved flows and auxiliaries.
+
+* Julia no longer offers solvers for stiff models, such as `Rosenbrock23()`, in
+  order to minimize Julia package dependencies. Models that use one switch to
+  `Tsit5()` with a warning. Simulate stiff models in R.
+
+* `export_model()` no longer exports to Psychomodels.
+
+* `step()` is no longer exported, so that sdbuildR no longer masks `stats::step()`.
+  You can still use it in model equations. `saveat_func()` is no longer exported
+  either.
+
+* The argument `non_negative` of variables and the settings `keep_nonnegative_stock`
+  and `keep_nonnegative_flow` are removed, as a stock that was kept at zero still
+  gave material to other stocks. Limit the flows in their equations instead (see
+  `?nonnegative`). In models you saved before, these settings are ignored.
+
+* `round_IM()`, `indexof()`, `length_IM()`, `contains_IM()` and `%REM%` are
+  removed. If a model you imported from Insight Maker uses them, import it again.
+
+## New features
+
+* `export_model(format = "latex")` writes the equations of a model for a paper or
+  its appendix. `symbols` sets the symbol of each variable, e.g.
+  `symbols = c(energy = "E")`.
+
+* `feedback_loops()` lists the feedback loops of a model, such as
+  `infected -> new_infections -> infected`. `name` keeps only the loops through
+  certain variables.
+
+* A failed unit test now says which variable did not behave as expected, when, and
+  by how much, e.g. "infected first reaches 100 at time 2.45 (100.5)".
+
+* `verify()` no longer simulates the conditions of inactive tests, so these can no
+  longer be plotted.
+
+* Constants and the initial values of stocks can now use auxiliaries and flows, of
+  which they take the value at the start of the simulation.
+
+* Custom functions can now define variables in their body, use each other in any
+  order, and have default arguments with a call, e.g.
+  `function(x, top = max(a, 1))`.
+
+## Faster
+
+* Ensembles in R: 100 simulations of the `sir` template take 0.4 s instead of 7 s.
+
+* Simulations in Julia: for the JD-R template, repeating `simulate()` takes 0.03 s
+  instead of 0.7 s, and `ensemble(n = 50)` 0.4 s instead of 4.4 s.
+
+* Simulations in R: `simulate()` takes about a third less time for the JD-R
+  template.
+
+* Building a model: adding 120 variables one by one takes 3 s instead of 42 s.
+  Circular equations are now reported by `summary()` and `simulate()`, and no
+  longer while you build the model.
+
+## Insight Maker
+
+* `import_insightmaker()` is rewritten. It now follows Insight Maker's own rules for
+  equations, imports many equations that failed before, such as macros, and is
+  about ten times as fast. Import your models again, as some functions gave other
+  values than in Insight Maker, such as `Pulse()`, `Lookup()`, `RandLognormal()`,
+  and any variable with random numbers.
+
+* `Smooth()`, `SmoothN()`, `Delay1()`, `Delay3()` and `DelayN()` are now imported,
+  as extra stocks and flows. `sim_settings(sfm, vars = NULL)` shows these in the
+  output.
+
+* When part of a model cannot be imported, the rest still is, and a message names
+  the variables to look at. Functions that sdbuildR does not have, such as
+  `Delay()` and `PastMean()`, stay in the equations for you to replace.
+
+* `import_insightmaker()` now asks to install the package xml2 if you don't have it.
+
+* `insightmaker_to_json()` now keeps the names of the variables, and includes macros
+  and units.
+
+## Julia setup
+
+* The Julia environment has changed and is smaller: 115 packages instead of 165.
+  Run `install_julia_env()` once after updating sdbuildR.
+
+* After you update Julia, `use_julia()` now offers to set up an environment for the
+  new version. Before, it kept using the environment of the old version.
+
+## Bug fixes
+
+* With `only_stocks = FALSE`, flows and auxiliaries with random numbers were saved
+  with other random values than the simulation had used.
+
+* In R, a `step()` at the start of the simulation had half of its height at that
+  time.
+
+* The size of the noise in the `cusp` template depended on `dt`. The new section
+  "Random noise in flows" of `?sim_settings` explains how to add noise to a model.
+
+* `nonnegative()` of a vector gave only the largest value.
+
+* In R, a lookup with a `source` was missing from plots and from the output with
+  `vars`, and a lookup with `extrapolation = "NA"` failed.
+
+* A constant with text, e.g. `"'fast'"`, turned all results in R into text, so that
+  `plot()` and `ensemble()` failed.
+
+* `export_model(format = "deSolve")` left out functions such as `step()` and
+  `pulse()`, so that the exported script failed.
+
+* With `sim_settings(vars = ...)`, `change_name()` and the code of
+  `export_model(format = "sdbuildR")` failed.
+
+* `plot()` of a `verify()` result failed for some selections with `test`, `label` or
+  `status`.
+
+### Julia models
+
+* These gave wrong results in Julia:
+    * numbers in equations were rounded to 7 digits;
+    * `pnorm()`, `dnorm()`, `qnorm()` and those of other distributions used only the
+      whole part of a number;
+    * `log(x, base)` swapped `x` and `base`;
+    * `%%`, `%/%`, `!` and `:` were computed in another order than in R, e.g. in
+      `a + b %% c`;
+    * named arguments in another order than in the function's definition were mixed
+      up, e.g. in `round(digits = 1, x = y)`;
+    * a custom function with the name of an R function, e.g. `beta()`, was ignored.
+
+* Adaptive solvers in Julia, such as `Tsit5()`, now adapt their step size. They used
+  fixed steps of `dt`, which could make a simulation blow up.
+
+* `step()`, `pulse()` and `ramp()` failed in Julia when they started after the end of
+  the simulation.
+
+* Many equations that work in R but failed in Julia now work, e.g. with `sample()`,
+  `sapply()`, `choose()`, `gamma()`, `seq(length.out = )`, `ifelse(x >= 1, 2, 3)`,
+  and `max()` or `%%` of a vector. `sqrt(-1)` and `log(-1)` give `NaN`, as in R.
+
+* With `only_stocks = TRUE`, the default, Julia also returned flows and auxiliaries.
+
+* Seeded ensembles in Julia no longer depend on the number of threads.
+
+* `ensemble()` in Julia failed when one of its simulations failed. These are now left
+  out with a warning, as in R.
+
+* A warning now tells you when a Julia simulation stops early, e.g. because a stock
+  becomes infinite.
+
 # sdbuildR 2.2.3
 
 * `import_insightmaker()`, `url_to_insightmaker()`, and `insightmaker_to_json()` now fail gracefully, e.g., when internet is not available.

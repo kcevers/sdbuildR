@@ -9,7 +9,7 @@
 \arguments{
 \item{object}{Stock-and-flow model, object of class \code{\link{stockflow}}.}
 
-\item{...}{Additional arguments (currently unused).}
+\item{...}{Not used.}
 }
 \value{
 Object of class \code{summary_stockflow}. A flat named list with one

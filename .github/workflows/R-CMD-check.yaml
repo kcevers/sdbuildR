@@ -22,11 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {os: macos-latest,   r: 'release', julia: '1.12.6'}
-          - {os: windows-latest, r: 'release', julia: '1.12.6'}
-          - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release', julia: '1.12.6'}
-          - {os: ubuntu-latest,   r: 'release', julia: '1.12.6'}
-          - {os: ubuntu-latest,   r: 'oldrel-1', julia: '1.12.6'}
+          - {os: macos-latest,   r: 'release', julia: '1.13.5'}
+          - {os: windows-latest, r: 'release', julia: '1.13.5'}
+          - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release', julia: '1.13.5'}
+          - {os: ubuntu-latest,   r: 'release', julia: '1.13.5'}
+          - {os: ubuntu-latest,   r: 'oldrel-1', julia: '1.13.5'}
           # Minimum supported Julia version (from inst/Project.toml: julia = "1.10")
           - {os: ubuntu-latest,   r: 'release', julia: '1.10'}
           # Newest Julia (latest 1.x); experimental — may surface upstream issues

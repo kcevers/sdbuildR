@@ -15,6 +15,7 @@
 #' - Equations with a value of 0
 #'
 #' @inheritParams update.stockflow
+#' @param ... Not used.
 #'
 #' @returns Object of class `summary_stockflow`. A flat named list with one
 #'   entry per check. Each entry contains a `problem` field (`"none"`,
@@ -43,6 +44,7 @@
 #' summary(sfm)
 #'
 summary.stockflow <- function(object, ...) {
+  check_unknown_args(...names() %||% rep("", ...length()), "summary")
   check_stockflow(object)
 
   # Initialize all checks with "none" (all data fields empty)
@@ -326,27 +328,11 @@ detect_undefined_var <- function(object) {
   possible_func <- c(
     func_names,
     gf_names,
-    syntax_julia[["syntax_df"]][["R_first_iter"]],
+    syntax_julia[["R"]],
     unlist(P),
     "pi", "letters", "LETTERS",
     "month.abb", "month.name"
   )
-
-  # Pre-compute func argument names for func-type rows
-  func_args <- vector("list", n)
-  is_func <- vars_df[["type"]] == "func"
-  if (any(is_func)) {
-    func_args[which(is_func)] <- lapply(vars_df[["eqn"]][is_func], function(eqn) {
-      parsed <- tryCatch(parse(text = eqn)[[1]], error = function(e) NULL)
-      if (!is.null(parsed) && is.call(parsed) &&
-        identical(parsed[[1]], as.name("function"))) {
-        names(parsed[[2]])
-      } else {
-        character(0)
-      }
-    })
-  }
-  func_args[!is_func] <- list(character(0))
 
   # Pre-compute which fields are defined (vectorized column checks)
   fields <- c("eqn", "to", "from", "source")
@@ -375,7 +361,7 @@ detect_undefined_var <- function(object) {
   missing_ref <- list()
   for (i in seq_len(n)) {
     row_name <- vars_df[["name"]][i]
-    allowed <- c(possible_func, setdiff(var_names, row_name), func_args[[i]])
+    allowed <- c(possible_func, setdiff(var_names, row_name))
     row_result <- list()
 
     for (f in fields) {

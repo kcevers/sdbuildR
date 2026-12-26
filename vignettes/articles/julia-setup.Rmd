@@ -67,6 +67,8 @@ install_julia_env()
 
 Note that this may take 10-25 minutes the first time as Julia downloads and compiles packages.
 
+Julia compiles packages for one Julia version at a time, so this setup is needed again when you update Julia to a new minor version (e.g. from 1.12 to 1.13). `use_julia()` then offers to do it for you. See [Switching Julia versions](#switching-julia-versions) below.
+
 ## Step 4: Verify Julia environment setup
 
 Start a Julia session and activate the Julia environment for sdbuildR: 
@@ -250,9 +252,17 @@ juliaup list
 
 ### Removing the Julia environment for sdbuildR
 
+This removes sdbuildR's Julia environments for all Julia versions:
+
 ```{r eval=FALSE}
 install_julia_env(remove = TRUE)
 ```
+
+### Switching Julia versions
+
+sdbuildR keeps a separate Julia environment for each Julia minor version (e.g. one for 1.12 and one for 1.13). When you start a Julia version that has no environment yet, `use_julia()` asks whether to set one up; this takes a few minutes. In a script or a document being knitted, it stops with a message to run `install_julia_env()` instead, so nothing is downloaded without you asking.
+
+Once the environment for the new version is ready, sdbuildR removes its environments for other Julia versions, so they don't pile up.
 
 ### Advanced: Using multiple Julia versions
 
@@ -269,7 +279,14 @@ juliaup default 1.11.3
 
 #### Switch versions temporarily
 
-sdbuildR uses your default Julia version. To use a different version:
+sdbuildR uses your default Julia version. With **juliaup**, you can pick another installed version for the current R session by its channel name (as listed by `juliaup status`), before starting Julia:
+
+```{r eval=FALSE}
+Sys.setenv(JULIAUP_CHANNEL = "1.13")
+use_julia(restart = TRUE)
+```
+
+Without juliaup, point to the folder containing the Julia executable instead:
 
 ```{r eval=FALSE}
 Sys.setenv(JULIA_BINDIR = "C:/Users/YourName/.julia/juliaup/julia-1.11.3+0.x64.w64.mingw32/bin")

@@ -83,9 +83,10 @@ circularity <- function(g) {
       paste(cycle_nodes, collapse = ", ")
     )
 
-    # Find the specific edges in the cycles
+    # Find the specific edges in the cycles, which go from a dependency to the
+    # variable that uses it
     sub_g <- igraph::induced_subgraph(g, cycle_nodes)
-    cycle_edges <- igraph::as_edgelist(sub_g)
+    cycle_edges <- igraph::as_edgelist(sub_g)[, 2:1, drop = FALSE]
     edge_message <- paste0(paste0(
       "- ", cycle_edges[, 1], " depends on ",
       cycle_edges[, 2]
@@ -99,43 +100,58 @@ circularity <- function(g) {
 }
 
 
-#' Find newly defined variables in equation
+#' Find names an expression reads but doesn't define
 #'
-#' @param eqn Equation
+#' Like `all.names(functions = FALSE)`, but leaves out names that the expression
+#' itself defines: assigned variables, loop variables and function arguments. A
+#' name that is read before it is assigned is kept (e.g. `S` in `S <- S * 2`).
 #'
-#' @returns Vector of newly defined variables
+#' @param expr Parsed expression
+#'
+#' @returns Character vector of names
 #' @noRd
-find_newly_defined_var <- function(eqn) {
-  # For each =, find preceding \n and next =
-  newlines <- unique(c(
-    1, stringr::str_locate_all(eqn, "\\n")[[1]][, "start"],
-    nchar(eqn)
-  ))
-  assignment <- stringr::str_locate_all(eqn, "=")[[1]]
-
-  # Exclude <- & \n in comments and strings
-  seq_quot <- get_seq_exclude(eqn, var_names = NULL, type = "quot")
-
-  assignment <- assignment[!(assignment[, "start"] %in% seq_quot), , drop = FALSE]
-  newlines <- newlines[!(newlines %in% seq_quot)]
-
-  new_var <- c()
-  if (nrow(assignment) > 0 && length(newlines) > 0) {
-    # Find preceding newline before assignment
-    start_idxs <- vapply(assignment[, "start"], function(idx) {
-      idxs_newline <- which(newlines <= idx)
-      newlines[idxs_newline[length(idxs_newline)]] # select last newline before assignment
-    }, numeric(1))
-
-    # Isolate defined variables
-    new_var <- lapply(seq_len(nrow(assignment)), function(i) {
-      # Extract equation indices
-      trimws(stringr::str_sub(eqn, start_idxs[i], assignment[i, "start"] - 1))
-    })
-    new_var <- unlist(new_var)
+find_free_names <- function(expr) {
+  # Most equations define nothing, so avoid the slower walk
+  defining <- c("<-", "=", "for", "function")
+  if (!any(defining %in% all.names(expr))) {
+    return(all.names(expr, functions = FALSE, unique = TRUE))
   }
 
-  return(new_var)
+  free <- character(0)
+
+  # Visits x in order of evaluation; returns the names defined after it
+  walk <- function(x, defined) {
+    if (is.symbol(x)) {
+      free <<- c(free, setdiff(as.character(x), c(defined, "")))
+    } else if (is.expression(x)) {
+      for (el in as.list(x)) defined <- walk(el, defined)
+    } else if (is.call(x)) {
+      fn <- if (is.symbol(x[[1]])) as.character(x[[1]]) else ""
+
+      if (fn == "function") {
+        # Names defined inside a function don't exist outside it
+        walk(x[[3]], c(defined, names(x[[2]])))
+      } else if (fn %in% c("<-", "=") && is.symbol(x[[2]])) {
+        defined <- c(walk(x[[3]], defined), as.character(x[[2]]))
+      } else if (fn == "for") {
+        defined <- c(walk(x[[3]], defined), as.character(x[[2]]))
+        defined <- walk(x[[4]], defined)
+      } else {
+        # A function's name is not a variable
+        args <- if (fn == "") as.list(x) else as.list(x)[-1]
+        for (i in seq_along(args)) {
+          # Skip empty arguments, as in x[1, ]
+          if (!identical(args[[i]], quote(expr = ))) {
+            defined <- walk(args[[i]], defined)
+          }
+        }
+      }
+    }
+    defined
+  }
+  walk(expr, character(0))
+
+  unique(free)
 }
 
 
@@ -151,13 +167,14 @@ find_newly_defined_var <- function(eqn) {
 #' @returns List, with for each model variable what other variables it depends on, or if \code{reverse = TRUE}, which variables depend on it
 #' @concept build
 #' @export
+#' @seealso [feedback_loops()]
 #'
 #' @examples
 #' sfm <- stockflow("sir")
 #' dependencies(sfm)
 #'
 dependencies <- function(object, name = NULL, type = NULL, reverse = FALSE) {
-  name <- .expr_to_char(rlang::enexpr(name))
+  name <- .name_expr_to_char(rlang::enexpr(name), rlang::caller_env())
   check_stockflow(object)
 
   # Check for mutually exclusive parameters
@@ -194,15 +211,7 @@ dependencies <- function(object, name = NULL, type = NULL, reverse = FALSE) {
       cli::cli_abort(c("x" = "At least one {.arg name} must be specified"))
     }
 
-    # Check if names exist
-    idx_exist <- name %in% names(dep)
-    if (!all(idx_exist)) {
-      missing_names <- name[!idx_exist]
-      cli::cli_abort(c(
-        "Variable{cli::qty(length(missing_names))}{?s} not found in model.",
-        "x" = "{.code {missing_names}} {cli::qty(length(missing_names))}{?does/do} not exist."
-      ))
-    }
+    .check_in_model(name, names(dep))
     dep <- dep[name]
   }
 
@@ -215,6 +224,25 @@ dependencies <- function(object, name = NULL, type = NULL, reverse = FALSE) {
   }
 
   dep
+}
+
+
+#' Stop if variables are not in the model
+#'
+#' @param name Variable names.
+#' @param existing Names of the variables in the model.
+#' @param call Execution environment of the user-facing function.
+#' @returns `NULL` invisibly; aborts otherwise.
+#' @noRd
+.check_in_model <- function(name, existing, call = rlang::caller_env()) {
+  missing_names <- setdiff(name, existing)
+  if (length(missing_names) > 0L) {
+    cli::cli_abort(c(
+      "Variable{cli::qty(length(missing_names))}{?s} not found in model.",
+      "x" = "{.code {missing_names}} {cli::qty(length(missing_names))}{?does/do} not exist."
+    ), call = call)
+  }
+  invisible(NULL)
 }
 
 
@@ -305,15 +333,9 @@ reverse_dep <- function(dep) {
       next
     }
 
-    # Omit variables that are defined in the expression itself. Most equations
-    # do not contain assignments, so avoid the more expensive local scan unless
-    # it can matter.
-    new_var <- if (grepl("=", eqn, fixed = TRUE)) {
-      find_newly_defined_var(eqn)
-    } else {
-      character(0)
-    }
-    d <- setdiff(all.names(expr, functions = FALSE, unique = TRUE), new_var)
+    # Omit variables that are defined in the expression itself
+    d <- find_free_names(expr)
+    new_var <- setdiff(all.names(expr, functions = FALSE, unique = TRUE), d)
 
     if (only_model_var) {
       all_d <- setdiff(all.names(expr, functions = TRUE, unique = TRUE), new_var)
@@ -340,6 +362,11 @@ reverse_dep <- function(dep) {
 
 #' Order equations of static and dynamic part of stock-and-flow model
 #'
+#' The static part is what is computed before the simulation: the lookups, the
+#' constants and the initial values of the stocks, and the auxiliaries and flows that
+#' these use, directly or through others. The dynamic part is what is computed at each
+#' time step: all auxiliaries and flows.
+#'
 #' @inheritParams update.stockflow
 #' @param print_msg If TRUE, print message if the ordering fails; defaults to TRUE.
 #'
@@ -352,8 +379,7 @@ order_equations <- function(object, print_msg = TRUE) {
     empty <- topological_sort(list())
     return(list(
       static = empty,
-      dynamic = empty,
-      static_and_dynamic = empty
+      dynamic = empty
     ))
   }
 
@@ -397,41 +423,28 @@ order_equations <- function(object, print_msg = TRUE) {
     flow = if ("flow" %in% names(deps_by_type)) deps_by_type[["flow"]] else list()
   )
 
-  # Try to sort static and dynamic equations together
-  # in case a static variable depends on a dynamic variable
-  dependencies_dict <- c(
-    deps[["lookup"]],
-    deps[["constant"]],
-    deps[["stock"]],
+  # Topological ordering
+  dynamic_dependencies <- c(
     deps[["aux"]],
     deps[["flow"]]
   ) |>
     flatten()
-  static_and_dynamic <- topological_sort(dependencies_dict)
+  dynamic <- topological_sort(dynamic_dependencies)
 
-  # Topological sort of static equations
-  static_dependencies_dict <- c(
+  static_dependencies <- c(
     deps[["lookup"]],
     deps[["constant"]],
     deps[["stock"]]
   ) |>
     flatten()
-
-  if (static_and_dynamic[["issue"]]) {
-    if (any(unname(static_dependencies_dict) %in% c(
-      names(deps[["aux"]]),
-      names(deps[["flow"]])
-    ))) {
-      cli::cli_warn(c(
-        "!" = "Could not resolve equation ordering.",
-        "i" = "Topological sorting of all equations failed.",
-        "i" = static_and_dynamic[["msg"]],
-        ">" = "Check for circular dependencies in your model equations."
-      ))
-    }
+  # The auxiliaries and flows that these use, and those that they use in turn
+  repeat {
+    used <- setdiff(unlist(static_dependencies), names(static_dependencies))
+    used <- intersect(names(dynamic_dependencies), used)
+    if (length(used) == 0L) break
+    static_dependencies <- c(static_dependencies, dynamic_dependencies[used])
   }
-
-  static <- topological_sort(static_dependencies_dict)
+  static <- topological_sort(static_dependencies)
   if (print_msg && static[["issue"]]) {
     cli::cli_warn(c(
       "Could not order static equations.",
@@ -440,15 +453,6 @@ order_equations <- function(object, print_msg = TRUE) {
       ">" = "Check constant and stock definitions for circular dependencies."
     ))
   }
-
-
-  # Topological ordering
-  dependencies_dict <- c(
-    deps[["aux"]],
-    deps[["flow"]]
-  ) |>
-    flatten()
-  dynamic <- topological_sort(dependencies_dict)
 
   if (print_msg && dynamic[["issue"]]) {
     cli::cli_warn(c(
@@ -462,7 +466,6 @@ order_equations <- function(object, print_msg = TRUE) {
   return(list(
     static = static,
     dynamic = dynamic,
-    static_and_dynamic = static_and_dynamic,
     deps_by_name = deps_by_name # Store for cache comparison
   ))
 }

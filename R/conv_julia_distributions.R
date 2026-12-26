@@ -1,357 +1,166 @@
-#' Distribution and sequence conversion helpers for Julia
-#'
-#' Internal helper functions for converting random distributions and sequences
-#' from R to Julia code
+# ==============================================================================
+# R -> Julia: random numbers, distributions, sequences and samples
+# ==============================================================================
+# R functions that are not a call of one Julia function with the same arguments. These
+# translations get the Julia code of the arguments from fill_r_defaults(): a list with
+# R's names, in which an argument without a value is NULL.
 
 
-#' Reparameterize rate-based R distributions for Julia
+#' Translate a distribution function to Julia, e.g. rnorm(), dnorm(), pnorm() or qnorm()
 #'
-#' R's `rexp()`/`rgamma()` (and their `d`/`p`/`q` variants) use a `rate`
-#' parameter, whereas Julia's `Distributions.Exponential`/`Distributions.Gamma`
-#' use `scale = 1 / rate`. `sort_args()` already resolves Gamma's `scale` (its
-#' formals include `scale = 1 / rate`), so we drop the now-redundant `rate`.
-#' Exponential has no `scale` formal, so we invert `rate` directly.
+#' @param arg List with the Julia code of the arguments, from `fill_r_defaults()`.
+#' @param R_func Name of the R function. Its first letter says what it gives: random
+#'   numbers (r), the density (d), the cumulative probability (p) or a quantile (q).
+#' @param distribution Julia's name of the distribution.
 #'
-#' Operates on a *named* argument list (the real conversion path). It is a
-#' no-op for unnamed input, e.g. when `conv_distribution_julia()` is called
-#' directly with a plain character vector in unit tests.
-#'
-#' @param arg List of arguments, named in R's formal order
-#' @param distribution String with Julia distribution call
-#'
-#' @returns List of arguments with Julia-compatible parameterization
+#' @returns String with Julia code.
 #' @noRd
-#'
-reparam_rate_distribution <- function(arg, distribution) {
-  if (endsWith(distribution, "Exponential") && is_defined(arg[["rate"]])) {
-    # Julia's Exponential takes scale = 1 / rate
-    arg[["rate"]] <- sprintf("1 / (%s)", arg[["rate"]])
-  } else if (endsWith(distribution, "Gamma")) {
-    # sort_args() already computed scale = 1 / rate; drop the redundant rate
-    arg[["rate"]] <- NULL
-  }
-  arg
-}
+conv_distribution <- function(arg, R_func, distribution) {
+  kind <- substr(R_func, 1L, 1L)
+  options <- c("log", "log.p", "lower.tail")
+  # The number of random numbers, or where to evaluate the distribution
+  first <- arg[[1L]]
+  parameters <- distribution_parameters(arg[!names(arg) %in% options][-1L], R_func)
+  distribution <- sprintf("%s(%s)", distribution, paste(parameters, collapse = ", "))
 
-
-#' Convert random number generation in R to Julia
-#'
-#' @inheritParams sort_args
-#' @param julia_func String with Julia function
-#' @param R_func String with R function, e.g., "rnorm()".
-#' @param distribution String with Julia distribution call
-#'
-#' @returns String with Julia code
-#' @noRd
-#' @keywords internal
-#'
-conv_distribution <- function(arg, R_func, julia_func, distribution) {
-  conv_distribution_julia(arg, R_func, julia_func, distribution)
-}
-
-
-#' Format a Julia distribution constructor call
-#'
-#' @param distribution String with Julia distribution constructor.
-#' @param params Character vector of distribution parameters.
-#'
-#' @returns String with Julia distribution call.
-#' @noRd
-format_julia_distribution <- function(distribution, params) {
-  sprintf("%s(%s)", distribution, paste0(params, collapse = ", "))
-}
-
-
-#' Format a Julia distribution evaluation call
-#'
-#' @param julia_func String with Julia function.
-#' @param distribution String with Julia distribution constructor.
-#' @param params Character vector of distribution parameters.
-#' @param value Distribution evaluation value.
-#'
-#' @returns String with Julia distribution evaluation call.
-#' @noRd
-format_julia_distribution_eval <- function(julia_func, distribution, params, value) {
-  sprintf(
-    "%s(%s, %d)",
-    julia_func,
-    format_julia_distribution(distribution, params),
-    value
-  )
-}
-
-
-#' Extract distribution parameters after dropping value and tail args
-#'
-#' @param arg Unnamed argument list.
-#' @param drop_tail Number of trailing non-parameter arguments to remove.
-#'
-#' @returns Character vector of distribution parameters.
-#' @noRd
-distribution_params <- function(arg, drop_tail = 0L) {
-  drop_idx <- 1L
-  if (drop_tail > 0L) {
-    drop_idx <- c(drop_idx, seq.int(length(arg) - drop_tail + 1L, length(arg)))
+  if (kind == "r") {
+    # One random number is a number, not a vector
+    n <- if (first != "1.0") paste0(", ", julia_integer(first))
+    return(paste0("rand(", distribution, n, ")"))
   }
 
-  unlist(arg[-drop_idx], use.names = FALSE)
-}
-
-
-#' Format rand() for a Julia distribution
-#'
-#' @param arg Unnamed argument list.
-#' @param julia_func String with Julia function.
-#' @param distribution String with Julia distribution constructor.
-#'
-#' @returns String with Julia random draw call.
-#' @noRd
-format_julia_rand_distribution <- function(arg, julia_func, distribution) {
-  dist_call <- format_julia_distribution(distribution, distribution_params(arg))
-
-  if (arg[[1]] == 1 && julia_func == "rand") {
-    sprintf("%s(%s)", julia_func, dist_call)
-  } else {
-    sprintf("%s(%s, %d)", julia_func, dist_call, arg[[1]])
-  }
-}
-
-
-#' Format cdf/pdf/quantile calls for Julia distributions
-#'
-#' @param arg Unnamed argument list.
-#' @param julia_func String with Julia function.
-#' @param distribution String with Julia distribution constructor.
-#'
-#' @returns String with Julia distribution evaluation call.
-#' @noRd
-format_julia_distribution_function <- function(arg, julia_func, distribution) {
-  drop_tail <- if (julia_func == "Distributions.pdf.") 1L else 2L
-  params <- distribution_params(arg, drop_tail = drop_tail)
-  log_scale <- identical(arg[[length(arg)]], "TRUE")
-
-  if (julia_func == "Distributions.quantile." && log_scale) {
-    return(sprintf(
-      "invlogcdf(%s, %d)",
-      format_julia_distribution(distribution, params),
-      arg[[1]]
+  is_logical <- vapply(arg[names(arg) %in% options], function(x) x %in% c("true", "false"), NA)
+  if (!all(is_logical)) {
+    .ast_unsupported(sprintf(
+      "Argument `%s` of `%s()` must be TRUE or FALSE in Julia equations.", names(is_logical)[!is_logical][1L], R_func
     ))
   }
+  log <- "true" %in% c(arg[["log"]], arg[["log.p"]])
+  upper <- "false" %in% arg[["lower.tail"]]
+  julia_func <- switch(kind,
+    d = paste0(if (log) "log", "pdf"),
+    p = paste0(if (log) "log", if (upper) "c", "cdf"),
+    q = if (log) paste0("invlog", if (upper) "c", "cdf") else paste0(if (upper) "c", "quantile")
+  )
+  sprintf("Distributions.%s.(%s, %s)", julia_func, distribution, first)
+}
 
-  if (log_scale) {
-    julia_func <- paste0("log", julia_func)
+
+#' The parameters of a distribution, as Julia takes them
+#'
+#' @param arg List with the Julia code of the parameters in R.
+#' @inheritParams conv_distribution
+#' @returns List with the Julia code of the parameters.
+#' @noRd
+distribution_parameters <- function(arg, R_func) {
+  if (!arg[["ncp"]] %||% "0.0" %in% c("0.0", "nothing")) {
+    .ast_unsupported(sprintf("Argument `ncp` of `%s()` is not supported in Julia equations.", R_func))
   }
+  arg[["ncp"]] <- NULL
 
-  format_julia_distribution_eval(
-    julia_func = julia_func,
-    distribution = distribution,
-    params = params,
-    value = arg[[1]]
+  switch(substring(R_func, 2L),
+    # Julia takes the scale, which is 1 / rate
+    exp = list(sprintf("1 / (%s)", arg[["rate"]])),
+    gamma = list(arg[["shape"]], arg[["scale"]] %||% sprintf("1 / (%s)", arg[["rate"]])),
+    nbinom = {
+      if (is.null(arg[["prob"]]) == is.null(arg[["mu"]])) {
+        .ast_unsupported(sprintf("`%s()` needs either the argument `prob` or `mu`.", R_func))
+      }
+      size <- arg[["size"]]
+      list(size, arg[["prob"]] %||% sprintf("(%s) ./ ((%s) .+ (%s))", size, size, arg[["mu"]]))
+    },
+    multinom = list(julia_integer(arg[["size"]]), arg[["prob"]]),
+    arg
   )
 }
 
 
-#' Convert random number generation in R to Julia
+#' Translate seq(), seq.int(), seq_along() or seq_len() to Julia
 #'
-#' @inheritParams sort_args
-#' @param julia_func String with Julia function
-#' @param R_func String with R function, e.g., "runif", "rnorm"
-#' @param distribution String with Julia distribution call
-#' @param arg Character vector with parsed arguments
-#'
-#' @returns String with Julia code
+#' @inheritParams conv_distribution
+#' @returns String with Julia code.
 #' @noRd
-#'
-conv_distribution_julia <- function(arg, R_func, julia_func, distribution) {
-  # The first argument must be an integer
-  arg <- as.list(arg)
-  arg[[1]] <- safe_convert(arg[[1]], "integer")
-
-  if (!is.integer(arg[[1]])) {
-    cli::cli_abort(c(
-      "x" = "Invalid first argument of {.fn {R_func}}.",
-      "i" = "Must be {.cls integer}."
-    ), call. = FALSE)
-  }
-
-  # R parameterizes Exponential/Gamma by rate; Julia uses scale = 1 / rate.
-  # Acts on the named argument list; a no-op for unnamed input.
-  arg <- reparam_rate_distribution(arg, distribution)
-  arg <- unname(arg)
-
-  if (julia_func == "rand") {
-    julia_str <- format_julia_rand_distribution(arg, julia_func, distribution)
-  } else if (julia_func %in% c(
-    "Distributions.cdf.",
-    "Distributions.pdf.",
-    "Distributions.quantile."
-  )) {
-    julia_str <- format_julia_distribution_function(arg, julia_func, distribution)
-  } else {
-    julia_str <- format_julia_distribution_eval(
-      julia_func = julia_func,
-      distribution = distribution,
-      params = distribution_params(arg),
-      value = arg[[1]]
-    )
-  }
-
-  return(julia_str)
-}
-
-
-#' Convert sequence in R to Julia
-#'
-#' @param arg Named list with parsed arguments
-#' @param R_func String with R function, e.g., "seq", "seq_along"
-#' @param julia_func String with Julia function
-#'
-#' @returns String with Julia code
-#' @noRd
-#'
-conv_seq_julia <- function(arg, R_func, julia_func) {
+conv_seq <- function(arg, R_func) {
   if (R_func == "seq_along") {
-    julia_str <- paste0(julia_func, "(1.0, length(", arg[["along.with"]], "))")
-  } else if (R_func == "seq_len") {
-    julia_str <- paste0(julia_func, "(1.0, ", arg[["length.out"]], ")")
-  } else {
-    # If nothing is specified, specify by
-    if (!is_defined(arg[["by"]]) && !is_defined(arg[["length.out"]]) &&
-      !is_defined(arg[["along.with"]])) {
-      arg[["by"]] <- "1.0" # Default value for by
+    return(sprintf("range(1, length(%s))", arg[["along.with"]]))
+  }
+  if (R_func == "seq_len") {
+    return(sprintf("range(1, %s)", julia_integer(arg[["length.out"]])))
+  }
+
+  from <- arg[["from"]]
+  to <- arg[["to"]]
+  by <- arg[["by"]]
+  # As in R, a length that is not a whole number is rounded up
+  n <- if (!is.null(arg[["along.with"]])) {
+    sprintf("length(%s)", arg[["along.with"]])
+  } else if (!is.null(arg[["length.out"]])) {
+    sprintf("ceil(Int, %s)", arg[["length.out"]])
+  }
+
+  if (!is.null(n)) {
+    if (!is.null(from) && !is.null(to)) {
+      # Julia does not take a length of 1 for two different values
+      return(if (n == "ceil(Int, 1.0)") from else sprintf("range(%s, %s, %s)", from, to, n))
     }
-
-    if (is_defined(arg[["by"]])) {
-      julia_str <- sprintf(
-        "%s(%s, %s, step=%s)",
-        julia_func, arg[["from"]], arg[["to"]], arg[["by"]]
-      )
-    } else if (is_defined(arg[["length.out"]])) {
-      # Julia throws an error in this case
-      if (as.numeric(arg[["length.out"]]) == 1 &&
-        as.numeric(arg[["from"]]) != as.numeric(arg[["to"]])) {
-        julia_str <- arg[["from"]]
-      } else {
-        # length.out should be an integer
-        julia_str <- sprintf(
-          "%s(%s, %s, round_(%s))",
-          julia_func, arg[["from"]], arg[["to"]], arg[["length.out"]]
-        )
-      }
-    } else if (is_defined(arg[["along.with"]])) {
-      julia_str <- sprintf(
-        "%s(%s, %s, length(%s))",
-        julia_func, arg[["from"]], arg[["to"]], arg[["along.with"]]
-      )
-    }
+    start <- if (is.null(to)) paste0("start=", from %||% "1.0") else paste0("stop=", to)
+    return(sprintf("range(; %s, step=%s, length=%s)", start, by %||% "1.0", n))
   }
 
-  return(julia_str)
+  # seq(5) is seq(1, 5)
+  if (is.null(to) && is.null(by)) {
+    to <- from
+    from <- NULL
+  }
+  from <- from %||% "1.0"
+  to <- to %||% "1.0"
+  if (is.null(by)) {
+    # R counts down if needed
+    known <- suppressWarnings(as.numeric(c(from, to)))
+    by <- if (anyNA(known)) sprintf("(%s <= %s ? 1.0 : -1.0)", from, to) else if (known[1L] <= known[2L]) "1.0" else "-1.0"
+  }
+  sprintf("range(%s, %s, step=%s)", from, to, by)
 }
 
 
-#' Convert sequence in R to Julia
+#' Translate sample() or sample.int() to Julia
 #'
-#' @inheritParams sort_args
-#' @param R_func String with R function, e.g., "seq", "seq_along"
-#' @param julia_func String with Julia function
-#'
-#' @returns String with Julia code
+#' @inheritParams conv_distribution
+#' @returns String with Julia code.
 #' @noRd
-#'
-conv_seq <- function(arg, R_func, julia_func) {
-  conv_seq_julia(arg, R_func, julia_func)
+conv_sample <- function(arg, R_func) {
+  x <- arg[["x"]]
+  # sample(5) is sample(1:5)
+  n <- arg[["n"]] %||% (if (grepl("^[0-9.]+$", x)) x)
+  if (!is.null(n)) x <- sprintf("range(1, %s)", julia_integer(n))
+  size <- arg[["size"]] %||% n %||% sprintf("length(%s)", x)
+  if (!is.null(arg[["prob"]])) x <- sprintf("%s, StatsBase.pweights(%s)", x, arg[["prob"]])
+
+  # One value is that value, not a vector
+  if (size == "1.0") {
+    return(sprintf("StatsBase.sample(%s)", x))
+  }
+  sprintf("StatsBase.sample(%s, %s, replace=%s)", x, julia_integer(size), arg[["replace"]])
 }
 
 
-#' Convert R sample() to Julia StatsBase.sample()
+#' Translate paste0() to Julia
 #'
-#' @param arg Named list with parsed arguments
-#' @param R_func String with R function (sample or sample.int)
-#' @param julia_func String with Julia function
+#' `paste0()` joins its arguments element by element, and with `collapse` also the
+#' elements of the result.
 #'
-#' @returns String with Julia code
-#' @noRd
-#'
-conv_sample_julia <- function(arg, R_func, julia_func) {
-  # Order in StatsBase.sample() is different
-  if (R_func == "sample.int") {
-    arg[["x"]] <- paste0("seq(1.0, ", arg[["n"]], ")")
-  }
-
-  arg[["replace"]] <- ifelse(tolower(arg[["replace"]]) == "true", "true", "false")
-
-  if (is_defined(arg[["prob"]])) {
-    julia_str <- sprintf(
-      "%s(%s, StatsBase.pweights(%s), round_(%s), replace=%s)",
-      julia_func, arg[["x"]], arg[["prob"]], arg[["size"]], arg[["replace"]]
-    )
-  } else {
-    julia_str <- sprintf(
-      "%s(%s, round_(%s), replace=%s)",
-      julia_func, arg[["x"]], arg[["size"]], arg[["replace"]]
-    )
-  }
-
-  return(julia_str)
-}
-
-
-#' Convert R sample() to Julia StatsBase.sample()
-#'
-#' @inheritParams conv_seq
+#' @param arg Character vector with the Julia code of the arguments, with the names in
+#'   the call (`""` for an argument without).
 #'
 #' @returns String with Julia code
 #' @noRd
-conv_sample <- function(arg, R_func, julia_func) {
-  conv_sample_julia(arg, R_func, julia_func)
-}
-
-
-#' Convert R paste0() to Julia string()/join()
-#'
-#' `paste0()` concatenates its `...` parts element-wise; when `collapse` is
-#' supplied the resulting vector is flattened into a single string with that
-#' separator. The Julia equivalents are `string.(parts...)` for the element-wise
-#' concatenation and `join(string.(parts...), collapse)` when collapsing.
-#'
-#' Because `paste0()` is variadic, the parts cannot be resolved through
-#' `sort_args()` (it would mistake them for the `collapse`/`recycle0` options and
-#' drop `collapse`'s name, silently turning `collapse = "-"` into an extra part).
-#' This handler therefore parses the raw emitted argument strings itself,
-#' splitting off any `collapse =`/`recycle0 =` options from the positional parts.
-#'
-#' @param arg Character vector of already-emitted Julia argument strings; named
-#'   arguments are of the form `"name = value"`.
-#' @param R_func String with R function (`paste0`).
-#' @param julia_func String with Julia function (`string`).
-#' @param add_broadcast Logical; whether to broadcast the concatenation (`.`).
-#'
-#' @returns String with Julia code
-#' @noRd
-conv_paste <- function(arg, R_func, julia_func, add_broadcast = TRUE) {
-  # A named argument is a *bare* identifier followed by `=` (e.g. `collapse = x`).
-  # This deliberately does not match a positional part that merely contains `=`
-  # inside it (e.g. `itp(a, b, method = "linear")`), whose head is not a bare
-  # identifier.
-  name_re <- "^\\s*([.A-Za-z][.A-Za-z0-9_]*)\\s*=\\s*(.*)$"
-  nm <- ifelse(stringr::str_detect(arg, name_re), sub(name_re, "\\1", arg), NA_character_)
-  val <- ifelse(is.na(nm), arg, sub(name_re, "\\2", arg))
-
-  # Positional parts: everything that is not a recognised option.
-  parts <- val[is.na(nm)]
-
-  dot <- if (isTRUE(add_broadcast)) "." else ""
-  base <- sprintf("%s%s(%s)", julia_func, dot, paste(parts, collapse = ", "))
-
-  # collapse = NULL (the R default) means "do not collapse"; only wrap in join()
-  # when a real separator is supplied.
-  if ("collapse" %in% nm) {
-    collapse_val <- trimws(val[which(nm == "collapse")[1]])
-    if (!collapse_val %in% c("nothing", "NULL", "")) {
-      return(sprintf("join(%s, %s)", base, collapse_val))
-    }
+conv_paste <- function(arg) {
+  # The parts are the arguments without a name
+  parts <- sprintf("string.(%s)", paste(arg[!nzchar(names(arg))], collapse = ", "))
+  collapse <- arg[names(arg) == "collapse"]
+  if (length(collapse) == 0L || collapse == "nothing") {
+    return(parts)
   }
-
-  base
+  # vcat() as join() would separate the characters of a single string
+  sprintf("join(vcat(%s), %s)", parts, collapse)
 }

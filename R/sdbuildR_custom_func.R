@@ -1,29 +1,3 @@
-#' Round values half-up (as in Insight Maker)
-#'
-#' R rounds .5 to 0, whereas Insight Maker rounds .5 to 1. This function is the equivalent of Insight Maker's Round() function.
-#'
-#' @param x Value
-#' @param digits Number of digits; optional, defaults to 0
-#'
-#' @returns Rounded value
-#' @concept convenience
-#' @export
-#'
-#' @examples
-#' round_IM(.5) # 1
-#' round(.5) # 0
-#' round_IM(-0.5) # 0
-#' round(-0.5) # 0
-#' round_IM(1.5) # 2
-#' round(1.5) # 2
-round_IM <- function(x, digits = 0) {
-  ifelse(x %% 1 == 0.5 | x %% 1 == -0.5,
-    ceiling(x),
-    round(x, digits)
-  )
-}
-
-
 #' Logit function
 #'
 #' @param p Probability, numerical value between 0 and 1
@@ -73,14 +47,12 @@ rbool <- function(p) {
 }
 
 
-#' Generate random number from custom distribution
+#' Draw one of several values, each with its own probability
 #'
-#' Equivalent of RandDist() in Insight Maker
+#' @param a Vector of values to draw from
+#' @param b Vector with the probability of each value
 #'
-#' @param a Vector to draw sample from
-#' @param b Vector of probabilities
-#'
-#' @returns One sample from custom distribution
+#' @returns One of the values in `a`
 #' @concept convenience
 #' @export
 #'
@@ -88,88 +60,6 @@ rbool <- function(p) {
 #' rdist(c(1, 2, 3), c(.5, .25, .25))
 rdist <- function(a, b) {
   sample(a, size = 1, prob = b)
-}
-
-
-#' Find index of value in vector or string
-#'
-#' Equivalent of .IndexOf() in Insight Maker.
-#'
-#' @param haystack Vector or string to search through
-#' @param needle Value to search for
-#'
-#' @returns Index, integer
-#' @concept convenience
-#' @export
-#'
-#' @examples
-#' indexof(c("a", "b", "c"), "b") # 2
-#' indexof("haystack", "hay") # 1
-#' indexof("haystack", "m") # 0
-indexof <- function(haystack, needle) {
-  if (length(haystack) == 1 && is.character(haystack)) {
-    matches <- stringr::str_locate(haystack, stringr::fixed(needle))
-    positions <- unname(matches[, "start"][1]) # First match
-
-    if (!is.na(positions)) {
-      return(positions)
-    } else {
-      return(0) # Return 0 if there is no match
-    }
-  } else {
-    # Returns first occurrence of match, 0 if no match
-    result <- which(haystack == needle)
-    if (length(result) == 0) {
-      return(0) # Return 0 if the value is not found
-    } else {
-      return(result[1]) # Return the position of the first occurrence of the element
-    }
-  }
-}
-
-
-#' Length of vector or string
-#'
-#' Equivalent of .Length() in Insight Maker, which returns the number of elements when performed on a vector, but returns the number of characters when performed on a string
-#'
-#' @param x A vector or a string
-#'
-#' @returns The number of elements in x if x is a vector; the number of characters in x if x is a string
-#' @concept convenience
-#' @export
-#'
-#' @examples
-#' length_IM(c("a", "b", "c")) # 3
-#' length_IM("abcdef") # 6
-length_IM <- function(x) {
-  if (length(x) == 1 && is.character(x)) {
-    return(nchar(x, type = "chars", allowNA = TRUE, keepNA = TRUE))
-  } else {
-    return(length(x))
-  }
-}
-
-
-#' Check whether value is in vector or string
-#'
-#' Equivalent of .Contains() in Insight Maker.
-#'
-#' @param haystack Vector or string to search through
-#' @param needle Value to search for
-#'
-#' @returns Logical value
-#' @concept convenience
-#' @export
-#'
-#' @examples
-#' contains_IM(c("a", "b", "c"), "d") # FALSE
-#' contains_IM(c("abcdef"), "bc") # TRUE
-contains_IM <- function(haystack, needle) {
-  if (length(haystack) == 1 && is.character(haystack)) {
-    return(grepl(needle, haystack, fixed = TRUE))
-  } else {
-    return(needle %in% haystack)
-  }
 }
 
 
@@ -210,10 +100,10 @@ contains_IM <- function(haystack, needle) {
 #' plot(sim)
 #'
 ramp <- function(times, start, finish, height = 1) {
-  if (finish < start) {
+  if (finish <= start) {
     cli::cli_abort(c(
       "Invalid ramp parameters.",
-      "x" = "The {.arg finish} time cannot be before the {.arg start} time.",
+      "x" = "The {.arg finish} time must be after the {.arg start} time.",
       "i" = "To create a decreasing ramp, set {.arg height} to a negative value.",
       ">" = "Adjust {.arg finish} to be greater than {.arg start}, or use a negative {.arg height}."
     ))
@@ -396,13 +286,15 @@ pulse <- function(times, start, height = 1, width = 1, repeat_interval = NULL) {
 #'
 #' Create a step function that jumps from zero to a specified height at a specified time, and remains at that height until the end of the simulation time.
 #'
-#' Equivalent of Step() in Insight Maker
+#' Equivalent of Step() in Insight Maker. `step()` can be used in model
+#' equations, but is not exported, so that loading sdbuildR does not mask
+#' [stats::step()]. Call it directly as `sdbuildR:::step()`.
 #'
 #' @param times Vector of simulation times
 #' @param start Start time of step
 #' @param height Height of step, defaults to 1
 #'
-#' @export
+#' @keywords internal
 #' @returns Step interpolation function
 #' @seealso [ramp()], [pulse()], [seasonal()]
 #' @concept input
@@ -457,7 +349,7 @@ step <- function(times, start, height = 1) {
     signal <- rbind(data.frame(times = times[length(times)], y = height), signal)
   }
 
-  if (start >= times[1]) {
+  if (start > times[1]) {
     signal <- rbind(data.frame(times = times[1], y = 0), signal)
   }
 
@@ -509,27 +401,33 @@ seasonal <- function(times, period = 1, shift = 0) {
 }
 
 
-#' Check whether x is less than zero
+#' Replace negative values by zero
 #'
-#' Check whether x is less than zero.
+#' Replace negative values by zero, for instance in the equation of a flow that can only go in one direction.
 #'
-#' @param x Value
+#' To keep a stock from going below zero, limit its outflows:
+#' * An outflow that is proportional to the stock, such as `rate * stock`, becomes smaller as the stock does.
+#' * An outflow that does not depend on the stock, such as `demand`, can be at most what is left: `min(demand, stock / dt)`. With the solver `"euler"`, the stock then ends at zero, up to a rounding error such as -1e-16. If there is a second outflow, it can take what the first one leaves: `min(demand_2, stock / dt - outflow_1)`.
 #'
-#' @returns x if x is greater than 0, 0 otherwise
+#' @param x Value or vector of values
+#'
+#' @returns `x`, with 0 for each negative value
 #' @concept internal
 #' @export
 #'
 #' @examples
-#' nonnegative(NA)
-#' nonnegative(-1)
+#' nonnegative(c(-1, 2))
+#'
+#' # At most what is left in the stock flows out
+#' sfm <- stockflow() |>
+#'   stock(water, eqn = 5) |>
+#'   flow(drain, eqn = min(2, water / dt), from = water) |>
+#'   sim_settings(stop = 5, dt = 0.5)
+#' plot(simulate(sfm))
 #'
 nonnegative <- function(x) {
-  # # Safe comparison to zero
-  # if (is.na(x)) {
-  #   return(x)
-  # } else {
-  return(max(c(0, x)))
-  # }
+  x[x < 0] <- 0
+  x
 }
 
 
@@ -565,9 +463,6 @@ nonnegative <- function(x) {
 #' b <- -3
 #' rem(a, b)
 #' mod(a, b)
-#'
-#' # Alternative way of computing the remainder:
-#' a %REM% b
 rem <- function(a, b) {
   a - b * trunc(a / b)
 }
@@ -578,14 +473,6 @@ rem <- function(a, b) {
 #' @rdname rem_mod
 mod <- function(a, b) {
   a %% b
-}
-
-
-#' @export
-#' @concept convenience
-#' @rdname rem_mod
-`%REM%` <- function(a, b) {
-  rem(a, b)
 }
 
 
@@ -877,7 +764,7 @@ ricker <- function(x, location = 1, upper = 1, shape = 1, a = NULL, b = NULL) {
 #' @returns Interpolated data.frame. The data frame has columns \code{time} followed by
 #'   one column per variable.
 #' @concept internal
-#' @export
+#' @noRd
 #' @examples
 #' # Recommended: Use save_by in sim_settings() to downsample simulations
 #' sfm <- stockflow("sir") |> sim_settings(dt = 0.01, save_by = 1)

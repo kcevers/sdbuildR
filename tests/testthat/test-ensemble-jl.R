@@ -173,13 +173,11 @@ test_that("ensemble() with Julia vars overrides only_stocks", {
 test_that("ensemble() with Julia handles integer start and fractional dt with intermediaries", {
   skip_if_julia_not_ready()
 
-  sfm <- withr::with_envvar(new = c(SDBUILDR_DEFER_CODEGEN = "true"), {
-    stockflow() |>
-      sim_settings(language = "Julia", start = 0, stop = 0.02, dt = 0.01, save_sims = TRUE) |>
-      update("k", type = "constant", eqn = "0.1") |>
-      update("s", type = "stock", eqn = "runif(1, 0.9, 1.1)") |>
-      update("f", type = "flow", eqn = "k * s * (1.0 + exp(-s))", from = "s")
-  })
+  sfm <- stockflow() |>
+    sim_settings(language = "Julia", start = 0, stop = 0.02, dt = 0.01, save_sims = TRUE) |>
+    update("k", type = "constant", eqn = "0.1") |>
+    update("s", type = "stock", eqn = "runif(1, 0.9, 1.1)") |>
+    update("f", type = "flow", eqn = "k * s * (1.0 + exp(-s))", from = "s")
 
   sims <- silence(ensemble(sfm, n = 2, quiet = TRUE))
 
@@ -480,6 +478,12 @@ test_that("ensemble in Julia with threads is reproducible with seed", {
 
   expect_equal(sims1[["summary"]], sims2[["summary"]])
   expect_equal(sims1[["df"]], sims2[["df"]])
+
+  # Each run gets its own seed, so the number of threads does not matter. It
+  # used to: threads took turns drawing from one random stream.
+  use_julia(nthreads = 1)
+  sims3 <- silence(ensemble(sfm, n = 3, save_sims = TRUE))
+  expect_equal(sims3[["df"]], sims1[["df"]])
 
   # Each simulation within an ensemble should be different
   cols <- c("time", "value")
