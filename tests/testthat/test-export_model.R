@@ -111,13 +111,13 @@ test_that("export_model(format='latex') defines the sdbuildR helpers used", {
 
 test_that("export_model(format='latex') defines custom functions, lookups and inputs", {
   sfm <- stockflow() |>
-    stock(x, eqn = 1, non_negative = TRUE) |>
+    stock(x, eqn = 1) |>
     custom_func(sq, eqn = function(z) z^2) |>
     lookup(lk, xpts = c(0, 1), ypts = c(0, 2)) |>
     constant(input, eqn = step(times, 5, 2)) |>
-    flow(inflow, eqn = sq(x) + lk(x) + input(t), to = x, non_negative = TRUE)
+    flow(inflow, eqn = nonnegative(sq(x) + lk(x) + input(t)), to = x)
   out <- export_model(sfm, format = "latex")
-  expect_match(out, "\\frac{dx}{dt} &= \\mathit{inflow} \\qquad (x \\geq 0)", fixed = TRUE)
+  expect_match(out, "\\frac{dx}{dt} &= \\mathit{inflow}", fixed = TRUE)
   expect_match(
     out, "\\mathit{inflow} &= \\max(0, \\operatorname{sq}(x) + \\operatorname{lk}(x) + \\operatorname{input}(t))",
     fixed = TRUE

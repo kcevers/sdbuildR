@@ -73,14 +73,12 @@ lang_adapter_r <- function() {
       sprintf("%s <- %s", name, eqn_converted)
     },
 
-    # Flow: name <- [nonneg(]eqn[)] # Flow from X to Y
-    format_flow = function(name, eqn_converted, row, keep_nonnegative_flow) {
+    # Flow: name <- eqn # Flow from X to Y
+    format_flow = function(name, eqn_converted, row) {
       sprintf(
-        "%s <- %s%s%s # Flow%s%s",
+        "%s <- %s # Flow%s%s",
         name,
-        ifelse(row[["non_negative"]] && keep_nonnegative_flow, "nonnegative(", ""),
         eqn_converted,
-        ifelse(row[["non_negative"]] && keep_nonnegative_flow, "\n\t\t)", ""),
         ifelse(is_defined(row[["from"]]) && nzchar(row[["from"]]),
           paste0(" from ", row[["from"]]), ""
         ),
@@ -183,16 +181,12 @@ lang_adapter_julia <- function() {
       paste0(name, " = ", eqn_converted)
     },
 
-    # Flow: name = [max.(0.0, ]eqn[)] # Flow from X to Y. The translation
-    # drops the comments of an equation, so none can hide the closing bracket.
-    format_flow = function(name, eqn_converted, row, keep_nonnegative_flow) {
-      nonneg <- isTRUE(row[["non_negative"]] && keep_nonnegative_flow)
+    # Flow: name = eqn # Flow from X to Y
+    format_flow = function(name, eqn_converted, row) {
       sprintf(
-        "%s = %s%s%s # Flow%s%s",
+        "%s = %s # Flow%s%s",
         name,
-        if (nonneg) "max.(0.0, " else "",
         eqn_converted,
-        if (nonneg) ")" else "",
         ifelse(is_defined(row[["from"]]) && nzchar(row[["from"]]),
           paste0(" from ", row[["from"]]), ""
         ),

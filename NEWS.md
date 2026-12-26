@@ -31,6 +31,11 @@
   You can still use it in model equations. `saveat_func()` is no longer exported
   either.
 
+* The argument `non_negative` of variables and the settings `keep_nonnegative_stock`
+  and `keep_nonnegative_flow` are removed, as a stock that was kept at zero still
+  gave material to other stocks. Limit the flows in their equations instead (see
+  `?nonnegative`). In models you saved before, these settings are ignored.
+
 * `round_IM()`, `indexof()`, `length_IM()`, `contains_IM()` and `%REM%` are
   removed. If a model you imported from Insight Maker uses them, import it again.
 
@@ -101,9 +106,6 @@
   new version. Before, it kept using the environment of the old version.
 
 ## Bug fixes
-
-* Non-negative stocks (`sim_settings(keep_nonnegative_stock = TRUE)`) failed in R
-  and oscillated in Julia. They now stay at zero.
 
 * With `only_stocks = FALSE`, flows and auxiliaries with random numbers were saved
   with other random values than the simulation had used.

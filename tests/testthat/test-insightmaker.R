@@ -81,7 +81,7 @@ test_that("models can be imported, plotted and simulated, the same from both for
 
     # The equations of ModelJSON are the same, but not how they are laid out
     compare <- function(model) {
-      df <- model[["variables"]][c("type", "name", "eqn", "to", "from", "source", "interpolation", "non_negative")]
+      df <- model[["variables"]][c("type", "name", "eqn", "to", "from", "source", "interpolation")]
       df[["eqn"]] <- gsub("[[:space:]]+", " ", df[["eqn"]])
       df[order(df[["name"]]), ]
     }
@@ -198,17 +198,14 @@ test_that("stocks, flows, variables and converters are connected", {
   skip_if_not_installed("xml2")
   model <- import_insightmaker(file = xml_file(
     xml_setting, xml_stock, xml_variable,
-    xml_element("Stock", 12, "B b", InitialValue = "[k]", NonNegative = "true"),
-    xml_element("Flow", 13, "Move", FlowRate = "[k]*[A]", OnlyPositive = "true", child = 'source="10" target="12"'),
+    xml_element("Stock", 12, "B b", InitialValue = "[k]"),
+    xml_element("Flow", 13, "Move", FlowRate = "[k]*[A]", OnlyPositive = "false", child = 'source="10" target="12"'),
     xml_element("Flow", 14, "Out", FlowRate = "1", OnlyPositive = "false", child = 'source="12"'),
     xml_element("Converter", 15, "Table", Data = "0,1; 2,3;4,5", Source = "11", Interpolation = "Linear"),
     xml_element("Converter", 16, "Of time", Data = "0,1;2,3", Source = "Time", Interpolation = "None")
   ))
   expect_equal(variable(model, "Move")[c("from", "to", "eqn")], list(from = "A", to = "B_b", eqn = "k * A"))
   expect_equal(variable(model, "Out")[["from"]], "B_b")
-  expect_true(variable(model, "Move")[["non_negative"]])
-  expect_false(variable(model, "Out")[["non_negative"]])
-  expect_true(variable(model, "B_b")[["non_negative"]])
 
   expect_equal(variable(model, "Table")[c("source", "interpolation")], list(source = "k", interpolation = "linear"))
   expect_equal(as.numeric(unlist(variable(model, "Table")[["xpts"]])), c(0, 2, 4))
@@ -275,15 +272,39 @@ test_that("what sdbuildR does not have is reported", {
   expect_silent(import_insightmaker(file = xml_file(xml_setting, xml_stock, xml_variable)))
 })
 
-test_that("non-negative stocks and flows can be ignored", {
+test_that("flows that cannot be negative get nonnegative() around their equation", {
   skip_if_not_installed("xml2")
-  file <- xml_file(xml_setting, xml_element("Stock", 10, "A", InitialValue = "1", NonNegative = "true"))
-  model <- import_insightmaker(file = file, keep_nonnegative_flow = FALSE)
-  expect_equal(model[["sim_settings"]][["method"]], "rk4")
-  expect_false(model[["sim_settings"]][["keep_nonnegative_flow"]])
-  expect_message(model <- import_insightmaker(file = file, keep_nonnegative_stock = TRUE), "lsoda")
-  expect_equal(model[["sim_settings"]][["method"]], "lsoda")
-  expect_true(model[["sim_settings"]][["keep_nonnegative_stock"]])
+  flow <- function(id, name, rate, positive = "true") {
+    xml_element("Flow", id, name, FlowRate = rate, OnlyPositive = positive, child = 'target="10"')
+  }
+  model <- import_insightmaker(file = xml_file(
+    xml_setting, xml_stock, xml_variable,
+    flow(13, "Down", "1 - [k]"), flow(14, "Both", "1 - [k]", "false"), flow(15, "Fixed", "2"),
+    flow(16, "Below", "-2"), flow(17, "Steps", "x &lt;- [k]&#10;1 - x"), flow(18, "nonnegative", "[k]")
+  ))
+  eqn <- function(name) variable(model, name)[["eqn"]]
+  expect_equal(eqn("Down"), "nonnegative(1 - k)")
+  expect_equal(eqn("Both"), "1 - k")
+  # A number shows by itself whether it is negative
+  expect_equal(eqn("Fixed"), "2")
+  expect_equal(eqn("Below"), "nonnegative(-2)")
+  expect_match(eqn("Steps"), "^nonnegative\\(\\{.*1 - x\n\\}\\)$")
+
+  # The name of the function is not used for a variable
+  expect_equal(eqn("nonnegative_1"), "nonnegative(k)")
+
+  model <- sim_settings(model, only_stocks = FALSE)
+  wide <- as.data.frame(simulate(model), direction = "wide")
+  k <- as.numeric(variable(model, "k")[["eqn"]])
+  expect_equal(unique(wide[["Both"]]), 1 - k)
+  expect_equal(unique(wide[["Down"]]), max(0, 1 - k))
+  expect_equal(unique(wide[["Below"]]), 0)
+})
+
+test_that("a message names the stocks that Insight Maker keeps from going below zero", {
+  skip_if_not_installed("xml2")
+  file <- xml_file(xml_setting, xml_element("Stock", 10, "The stock", InitialValue = "1", NonNegative = "true"))
+  expect_message(import_insightmaker(file = file), "going below zero.*The_stock")
 })
 
 test_that("the model is found when the document has other children", {

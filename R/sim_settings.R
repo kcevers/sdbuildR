@@ -44,13 +44,6 @@
 #'   Use this to keep selected flows or auxiliaries without saving every model
 #'   variable. If specified, this overrides `only_stocks`. Pass `NULL`, `""`,
 #'   or an empty character vector to clear a previous `vars` setting.
-#' @param keep_nonnegative_stock If `TRUE`, stocks created with
-#'   `non_negative = TRUE` are kept from going below zero: when a step would take
-#'   such a stock below zero, its net change is limited so that it lands exactly
-#'   on zero. If `FALSE`, the `non_negative` property of stocks is ignored.
-#'   Defaults to `FALSE`.
-#' @param keep_nonnegative_flow If `TRUE`, keeps original non-negativity setting
-#'   of flows. Defaults to `TRUE`.
 #' @param save_sims If `TRUE`, individual simulations are retained in
 #'   [ensemble()] output. Defaults to `FALSE`.
 #' @param central Central-tendency statistics to compute across simulations in
@@ -131,8 +124,6 @@ sim_settings <- function(object,
                          language = "R",
                          only_stocks = TRUE,
                          vars = NULL,
-                         keep_nonnegative_stock = FALSE,
-                         keep_nonnegative_flow = TRUE,
                          save_sims = FALSE,
                          central = c("mean", "median"),
                          spread = "quantile",
@@ -297,8 +288,6 @@ sim_settings <- function(object,
   if (!missing(language)) argg$language <- language
   if (!missing(only_stocks)) argg$only_stocks <- only_stocks
   if (!missing(vars)) argg["vars"] <- list(vars)
-  if (!missing(keep_nonnegative_stock)) argg$keep_nonnegative_stock <- keep_nonnegative_stock
-  if (!missing(keep_nonnegative_flow)) argg$keep_nonnegative_flow <- keep_nonnegative_flow
   if (!missing(central)) argg$central <- central
   if (!missing(spread)) argg$spread <- spread
   if (!missing(quantiles)) argg$quantiles <- quantiles

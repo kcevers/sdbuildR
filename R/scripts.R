@@ -45,7 +45,7 @@ script_template <- function() {
 
     # -- compile_run_ode -------------------------------------------------------
 
-    run_ode_r = "\n\n# Run ODE%(ode_comment)s\n%(sim_df_name)s = as.data.frame(%(ode_solver)s(\n  func=%(ode_func_name)s,\n  y=%(initial_value_name)s,\n  times=%(times_name)s,\n  parms=%(parameter_name)s,\n  method = %(method)s%(root_arg)s\n)) %(check_root)s\n",
+    run_ode_r = "\n\n# Run ODE%(ode_comment)s\n%(sim_df_name)s = as.data.frame(%(ode_solver)s(\n  func=%(ode_func_name)s,\n  y=%(initial_value_name)s,\n  times=%(times_name)s,\n  parms=%(parameter_name)s,\n  method = %(method)s\n))\n",
     post_ode_r = "%(saveat_script)s# Wide to long (fast manual melt; equivalent to stats::reshape but avoids its per-call overhead)\n    %(sim_df_name)s <- as.data.frame(%(sim_df_name)s)\n    .sdb_melt_vars <- colnames(%(sim_df_name)s)[colnames(%(sim_df_name)s) != \"time\"]\n    .sdb_melt_n <- nrow(%(sim_df_name)s)\n    %(sim_df_name)s <- data.frame(\n       time = rep(%(sim_df_name)s[[\"time\"]], times = length(.sdb_melt_vars)),\n       variable = rep(.sdb_melt_vars, each = .sdb_melt_n),\n       value = unlist(%(sim_df_name)s[.sdb_melt_vars], use.names = FALSE),\n       stringsAsFactors = FALSE\n     )\nrownames(%(sim_df_name)s) <- NULL",
 
     # -- compile_run_ode: R saveat interpolation --------------------------------
@@ -107,7 +107,7 @@ prep_script_template <- function() {
 
 #' Get a filled-in script template
 #'
-#' @param type Template type, e.g., `"times"`, `"prep"`, `"nonneg_stocks"`.
+#' @param type Template type, e.g., `"times"`, `"static"`, `"ode"`.
 #' @param language `"R"` or `"Julia"`.
 #' @param ... Named values to substitute into the template
 #'

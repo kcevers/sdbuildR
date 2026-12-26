@@ -165,98 +165,6 @@ compile_static <- function(object) {
 }
 
 
-#' Compile script for non-negative stocks
-#'
-#' @inheritParams update.stockflow
-#' @inheritParams compile
-#'
-#' @noRd
-#' @returns List with necessary scripts for ensuring non-negative stocks
-#'
-compile_nonneg_stocks <- function(object) {
-  # Non-negative stocks are enforced inside the ODE function in both languages
-  # (see nonneg_stock_guards()); deSolve root functions are not used because
-  # deSolve ignores them for its fixed-step methods (euler, rk4).
-  empty_nonneg_stocks()
-}
-
-
-#' Statements that keep non-negative stocks from going below zero
-#'
-#' For each stock with `non_negative = TRUE` (when
-#' `sim_settings(keep_nonnegative_stock = TRUE)`), limit its net change so that
-#' one step of size `dt` cannot take it below zero: if `S + dS * dt < 0`, set
-#' `dS = -S / dt`. With Euler this is exactly "clamp the stock at zero", the
-#' Insight Maker / Vensim convention; the same rule is used in R and Julia.
-#'
-#' @param object Stock-and-flow model.
-#' @param language "R" or "Julia".
-#' @returns Character vector of statements (empty if none apply).
-#' @noRd
-nonneg_stock_guards <- function(object, language) {
-  if (!isTRUE(object[["sim_settings"]][["keep_nonnegative_stock"]])) {
-    return(character(0))
-  }
-  stocks <- get_variables_by_type(object, "stock")
-  keep <- vapply(stocks[["non_negative"]], isTRUE, logical(1))
-  if (!any(keep)) {
-    return(character(0))
-  }
-  name <- stocks[["name"]][keep]
-  change <- stocks[["sum_name"]][keep]
-  dt <- P[["timestep_name"]]
-  # `S + dt * (-S / dt)` is 0 only up to rounding and can come out as -1e-17,
-  # which would make e.g. a user's `all(S >= 0)` unit test fail. Removing
-  # slightly less than all of S keeps the stock >= 0 exactly.
-  if (language == "R") {
-    sprintf("if (%s + %s * %s < 0) %s <- -%s / %s * (1 - 1e-12)", name, change, dt, change, name, dt)
-  } else {
-    sprintf("if (%s + %s * %s < 0) %s = -%s / %s * (1 - 1e-12) end", name, change, dt, change, name, dt)
-  }
-}
-
-
-#' Statements that make the equations see non-negative stocks as >= 0
-#'
-#' The guard in `nonneg_stock_guards()` lands a stock on zero up to rounding,
-#' so the state can be -1e-17. Equations such as `sqrt(S)` must not see that
-#' (NaN in R, DomainError in Julia), so non-negative stocks are read as
-#' `max(S, 0)` at the top of the ODE function.
-#' @noRd
-nonneg_stock_reads <- function(object, language) {
-  if (!isTRUE(object[["sim_settings"]][["keep_nonnegative_stock"]])) {
-    return(character(0))
-  }
-  stocks <- get_variables_by_type(object, "stock")
-  keep <- vapply(stocks[["non_negative"]], isTRUE, logical(1))
-  name <- stocks[["name"]][keep]
-  if (length(name) == 0L) {
-    return(character(0))
-  }
-  if (language == "R") {
-    sprintf("%s <- max(%s, 0)", name, name)
-  } else {
-    sprintf("%s = max(%s, 0.0)", name, name)
-  }
-}
-
-
-#' Append non-negativity guards to the stock-change block of the ODE
-#' @noRd
-append_nonneg_guards <- function(stock_change_str, object, language, sep) {
-  guards <- nonneg_stock_guards(object, language)
-  if (length(guards) == 0L) {
-    return(stock_change_str)
-  }
-  # The blank line before the comment without the indentation of `sep`
-  paste0(
-    stock_change_str, "\n", sep,
-    "# Keep non-negative stocks from going below zero", sep,
-    paste0(guards, collapse = sep)
-  )
-}
-
-
 #' Compile script for running ODE
 #'
 #' @inheritParams compile
@@ -265,7 +173,6 @@ append_nonneg_guards <- function(stock_change_str, object, language, sep) {
 #' @noRd
 #'
 compile_run_ode <- function(object, only_stocks = NULL) {
-  nonneg_stocks <- object[["assemble"]][["nonneg_stocks"]]
   method <- object[["sim_settings"]][["method"]]
   # deSolve evaluates the model again after the run to get the auxiliaries and
   # flows, which gives new values for random numbers. With fixed steps,
@@ -281,9 +188,7 @@ compile_run_ode <- function(object, only_stocks = NULL) {
     } else {
       ""
     },
-    method = r_solver_arg(method),
-    root_arg = nonneg_stocks[["root_arg"]],
-    check_root = nonneg_stocks[["check_root"]]
+    method = r_solver_arg(method)
   )
 }
 
@@ -350,18 +255,10 @@ compile_ode <- function(object, only_stocks, vars = NULL) {
   dynamic <- gather_dynamic_equations(object, ordering, separator = sep)
   dynamic_eqn <- dynamic$eqns
   dynamic_eqn_str <- dynamic$str
-  nonneg_reads <- nonneg_stock_reads(object, "R")
-  if (length(nonneg_reads) > 0L) {
-    dynamic_eqn_str <- paste0(
-      "# Non-negative stocks", sep, paste0(nonneg_reads, collapse = sep),
-      sep, dynamic_eqn_str
-    )
-  }
 
   # Sum change in stock equations
   stock_change <- gather_stock_changes(object, assign_op = "<-", language = "R")
   stock_change_str <- paste0(stock_change, collapse = sep)
-  stock_change_str <- append_nonneg_guards(stock_change_str, object, "R", sep)
 
   state_change_str <- paste0(
     P[["change_state_name"]], " <- c(",

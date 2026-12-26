@@ -33,7 +33,6 @@ im_translate <- function(model) {
     eqn = vapply(code, function(x) if (is.null(x)) NA_character_ else im_deparse(x), "")
   )
   for (i in c("doc", "from", "to", "source", "interpolation")) variables[[i]] <- im_field(m, i)
-  variables$non_negative <- im_field(m, "non_negative", NA)
   for (i in c("xpts", "ypts")) variables[[i]] <- lapply(unname(m$rows), function(row) row[[i]] %||% NA)
   rownames(variables) <- NULL
 
@@ -102,12 +101,19 @@ im_add_element <- function(m, i) {
   )
   equation <- im_equation(element$eqn, e)
   im_check_units(element$units, e)
+  if (element$type == "flow" && element$non_negative && !im_is_nonnegative(equation$code)) {
+    equation$code <- call("nonnegative", equation$code)
+  }
   im_add_row(m, name, if (element$type == "variable") "aux" else element$type,
     code = equation$code,
     doc = im_lines(element$note, equation$comments),
-    from = m$names[element$from], to = m$names[element$to],
-    non_negative = element$non_negative
+    from = m$names[element$from], to = m$names[element$to]
   )
+}
+
+# Whether an equation is a number that is not negative
+im_is_nonnegative <- function(code) {
+  is.numeric(code) && code >= 0
 }
 
 im_lines <- function(...) {

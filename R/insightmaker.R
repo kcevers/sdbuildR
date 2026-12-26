@@ -26,13 +26,12 @@
 #' * Functions that sdbuildR does not have, such as `Delay()` and `PastMean()`, stay in the equation. Replace them with [update()] before simulating the model.
 #' * `Smooth()`, `SmoothN()`, `Delay1()`, `Delay3()` and `DelayN()` become stocks and flows, as in Insight Maker itself. The simulation output leaves these out. Use `sim_settings(sfm, vars = NULL)` to see all stocks.
 #' * sdbuildR does not have units. Times in another unit than that of the simulation are converted, such that `{6 Months}` is 0.5 in a model in years. Other units are left out.
+#' * Flows that cannot be negative in Insight Maker get [nonnegative()] around their equation. sdbuildR does not keep stocks from going below zero. A message names the stocks this concerns, and [nonnegative()] explains how to limit their outflows.
 #'
 #' Importing from a URL or .InsightMaker file requires the package xml2.
 #'
 #' @param url URL to Insight Maker model. Character.
 #' @param file File path to Insight Maker model. Only used if url is not specified. Needs to be a character with suffix .InsightMaker or .json.
-#' @param keep_nonnegative_flow If TRUE, keeps original non-negativity setting of flows. Defaults to TRUE.
-#' @param keep_nonnegative_stock If TRUE, keeps original non-negativity setting of stocks. Defaults to FALSE.
 #'
 #' @returns A stock-and-flow model object of class [`stockflow`][stockflow].
 #' @export
@@ -55,28 +54,14 @@
 #' sim <- simulate(sfm)
 #' plot(sim)
 #'
-import_insightmaker <- function(url,
-                                file,
-                                keep_nonnegative_flow = TRUE,
-                                keep_nonnegative_stock = FALSE) {
+import_insightmaker <- function(url, file) {
   model <- im_read(url, file)
   translated <- im_translate(model)
   elements <- model$elements
 
   about <- Filter(length, c(model$meta, URL = if (!missing(url)) url))
   object <- do.call(meta, c(list(stockflow()), about))
-  settings <- im_settings(model$settings)
-  if (keep_nonnegative_stock && any(elements$non_negative[elements$type == "stock"])) {
-    cli::cli_inform(c(
-      "i" = "The model has non-negative stocks. Switching to the solver {.val lsoda}, for the same results as {.pkg InsightMaker}.",
-      ">" = "To prevent this, use {.code keep_nonnegative_stock = FALSE}."
-    ))
-    settings$method <- "lsoda"
-  }
-  object <- do.call(sim_settings, c(list(object), settings,
-    seed = translated$seed,
-    keep_nonnegative_flow = keep_nonnegative_flow, keep_nonnegative_stock = keep_nonnegative_stock
-  ))
+  object <- do.call(sim_settings, c(list(object), im_settings(model$settings), seed = translated$seed))
   object <- update(object, df = translated$variables)
 
   # Leave the stocks that were added for delays out of the output
@@ -107,6 +92,13 @@ import_insightmaker <- function(url,
 
   if (any(elements$conveyor)) {
     cli::cli_warn("sdbuildR does not have conveyors. These are regular stocks now: {.val {translated$names[elements$conveyor]}}.")
+  }
+  limited <- translated$names[elements$type == "stock" & elements$non_negative]
+  if (length(limited) > 0L) {
+    cli::cli_inform(c(
+      "i" = "Insight Maker keeps these stocks from going below zero, which sdbuildR does not: {.val {limited}}.",
+      ">" = "If they do, limit their outflows, such as {.code min(outflow, stock / dt)}. See {.fn nonnegative}."
+    ))
   }
   if (any(elements$has_limits)) {
     cli::cli_inform(c(

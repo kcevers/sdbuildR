@@ -29,6 +29,22 @@ For version 2.2.3 and before, see NEWS.md.
   `stats::step()`. It can still be used in model equations. `saveat_func()` is no
   longer exported either.
 
+* The argument `non_negative` of `update()`, `stock()`, `flow()` etc. and the
+  arguments `keep_nonnegative_stock` and `keep_nonnegative_flow` of
+  `sim_settings()` and `import_insightmaker()` are removed.
+    * `keep_nonnegative_stock` limited the change of the stock, but not its
+      outflows. With 5 in stock A and a constant flow of 2 to stock B, A ended at 0
+      and B at 10. Limiting the flows for the user, as Insight Maker and Stella do,
+      needs rules for which outflow goes first, that the equations do not show.
+    * `keep_nonnegative_flow` did the same as `nonnegative()` in the equation.
+    * `?nonnegative` explains how to limit the outflows of a stock, with equations
+      that give the same values as a non-negative stock in Insight Maker.
+    * `import_insightmaker()` puts `nonnegative()` around the equation of flows that
+      cannot be negative in Insight Maker, unless it is a number of at least 0, and
+      names the stocks that cannot go below zero there in a message.
+    * Models saved in an earlier version still have a column `non_negative`, which
+      is dropped when a variable is added, and otherwise ignored.
+
 * `round_IM()`, `indexof()`, `length_IM()`, `contains_IM()` and `%REM%` are
   removed. Imported Insight Maker models used them; these models now have
   regular R code instead, such as `floor(x + 0.5)` for `round_IM(x)`. 
@@ -240,11 +256,6 @@ For version 2.2.3 and before, see NEWS.md.
   `custom_func(sfm, f, eqn = "function(x, y) { z <- x * y; z + 1 }")`.
   `simulate()` stopped with "Undefined variable reference(s)" for such
   variables, and for loop variables and the arguments of inner functions.
-
-* Non-negative stocks (`sim_settings(keep_nonnegative_stock = TRUE)`) failed in R
-  ("object 'init' not found") and oscillated instead of staying at zero in Julia.
-  Both backends now use the same rule: a step that would take the stock below
-  zero lands it on zero, and equations always see the stock as `>= 0`.
 
 * Adaptive solvers in Julia (e.g. `Tsit5()`, `BS3()`) now adapt their
   step size. They were forced to fixed steps of `dt`, which could make a

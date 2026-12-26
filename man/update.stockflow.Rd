@@ -15,7 +15,6 @@
   doc = "",
   to = NULL,
   from = NULL,
-  non_negative = FALSE,
   xpts = NULL,
   ypts = NULL,
   source = NULL,
@@ -45,8 +44,6 @@ ignored.}
 
 \item{from}{Source of flow. Accepts a bare symbol or string. Must be a stock in the model. Defaults to \code{NULL} to indicate no source.}
 
-\item{non_negative}{If TRUE, variable is enforced to be non-negative (i.e., strictly 0 or positive). Defaults to \code{FALSE}.}
-
 \item{xpts}{Only for graphical functions: vector of x-domain points. Must be of the same length as ypts.}
 
 \item{ypts}{Only for graphical functions: vector of y-domain points. Must be of the same length as xpts.}
@@ -67,7 +64,7 @@ ignored.}
 \item Graphical functions require: 'xpts', 'ypts'
 }
 
-Optional columns for all types: 'label', 'doc', 'non_negative'
+Optional columns for all types: 'label', 'doc'
 Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
 
 'xpts' and 'ypts' are list columns with a numeric vector for each row, or text such as "0, 5, 10".
@@ -83,25 +80,25 @@ Add or change variables in a stock-and-flow model. Variables may be stocks, flow
 \section{Stocks}{
  Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows. The equation of a stock is its initial value, which can depend on any other variable.
 
-The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 }
 
 \section{Flows}{
  Flows move material and information through the system. Stocks can only decrease or increase through flows. A flow must flow from and/or flow to a stock. If a flow is not flowing from a stock, the source of the flow is outside of the model boundary. Similarly, if a flow is not flowing to a stock, the destination of the flow is outside the model boundary. Flows are defined in units of material or information moved over time, such as birth rates, revenue, and sales.
 
-The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label" and "doc".
 }
 
 \section{Constants}{
  Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They are computed once, at the start of the simulation. They can depend on any other variable, of which they use the value at the start.
 
-The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 }
 
 \section{Auxiliaries}{
  Auxiliaries are dynamic variables that change over time. They are used for intermediate calculations in the system, and can depend on other flows, auxiliaries, constants, and stocks.
 
-The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 }
 
 \section{Graphical functions}{
@@ -127,7 +124,7 @@ To inject the value of a variable (rather than its name), use the
 stock(sfm, !!my_name, eqn = 100)
 }\if{html}{\out{</div>}}
 
-The \code{label}, \code{doc},  \code{non_negative}, \code{xpts}, \code{ypts},
+The \code{label}, \code{doc}, \code{xpts}, \code{ypts},
 \code{interpolation}, and \code{extrapolation} arguments are not affected by NSE
 and are evaluated normally.
 }

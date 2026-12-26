@@ -57,7 +57,6 @@ get_equations_by_type <- function(object, type, column = "eqn_str") {
 prep_equations_variables <- function(object, modified_names = NULL) {
   language <- object[["sim_settings"]][["language"]]
   lang <- lang_adapter(language)
-  keep_nonnegative_flow <- object[["sim_settings"]][["keep_nonnegative_flow"]]
   names_df <- get_names(object)
 
   # Determine which rows to process
@@ -181,8 +180,7 @@ prep_equations_variables <- function(object, modified_names = NULL) {
     eqn_str <- lang$format_flow(
       name = row[["name"]],
       eqn_converted = eqn_converted[i],
-      row = row,
-      keep_nonnegative_flow = keep_nonnegative_flow
+      row = row
     )
 
     if (lang$eqn_str_as_list) {
@@ -396,7 +394,6 @@ compile_script_sections <- function(object, ode, run_ode, post) {
     "# Load packages\nlibrary(sdbuildR)",
     assemble[["times"]],
     assemble[["funcs"]],
-    assemble[["nonneg_stocks"]][["func_def"]],
     ode,
     assemble[["static"]][["script"]],
     run_ode,
@@ -591,7 +588,7 @@ pre_assemble_components <- function(object) {
   object[["assemble"]][["language"]] <- language
   object[["assemble"]]["input_hash"] <- list(NULL) # cleared until assembly completes
   # Nothing of the other language is left over
-  per_language <- c("times", "static", "nonneg_stocks", "ode", "intermediaries")
+  per_language <- c("times", "static", "ode", "intermediaries")
   object[["assemble"]][per_language] <- empty_assemble()[per_language]
 
   # --- Ordering --------------------------------------------------------------
@@ -609,7 +606,6 @@ pre_assemble_components <- function(object) {
   if (language == "R") {
     object[["assemble"]][["times"]] <- compile_times(object)
     object[["assemble"]][["static"]] <- compile_static(object)
-    object[["assemble"]][["nonneg_stocks"]] <- compile_nonneg_stocks(object)
   } else {
     # The model function, which does not depend on the run (see compile_julia.R);
     # the setup is made per run, as it depends on the values an ensemble varies

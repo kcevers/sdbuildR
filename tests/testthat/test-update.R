@@ -10,7 +10,6 @@ test_that("update() creates variables with defaults", {
   expect_equal(vars[["type"]], "stock")
   expect_equal(vars[["eqn"]], "0")
   expect_equal(vars[["label"]], "Population")
-  expect_false(vars[["non_negative"]])
 })
 
 
@@ -22,9 +21,6 @@ test_that("update() validates inputs and basic errors", {
 
   # invalid doc type
   expect_error(update(sfm, "D", type = "stock", doc = 1L), "must be")
-
-  # invalid non_negative type
-  expect_error(update(sfm, "E", type = "stock", non_negative = "no"), "must be")
 })
 
 
@@ -210,7 +206,6 @@ test_that("a data frame gives the same model as adding the variables one by one"
     to = c(NA, NA, NA, NA, "S", NA, NA, NA),
     from = c(NA, NA, "S", NA, NA, NA, NA, NA),
     label = c("K", NA, NA, NA, "Inflow", NA, NA, NA),
-    non_negative = c(NA, TRUE, NA, NA, NA, NA, NA, NA),
     source = c(NA, NA, NA, "S", NA, NA, NA, NA),
     interpolation = c(NA, NA, NA, "constant", NA, NA, NA, NA)
   )
@@ -219,7 +214,7 @@ test_that("a data frame gives the same model as adding the variables one by one"
 
   expected <- stockflow() |>
     constant(k, eqn = 2, label = "K") |>
-    stock(S, eqn = 5, non_negative = TRUE) |>
+    stock(S, eqn = 5) |>
     flow(out, eqn = S * 0.1, from = S) |>
     lookup(curve, xpts = 1:3, ypts = c(2, 4, 3), source = S, interpolation = "constant") |>
     flow(In, eqn = curve(x), to = S, label = "Inflow") |>
@@ -264,12 +259,18 @@ test_that("update() warns when inappropriate properties are supplied", {
 })
 
 
-test_that("update() handles doc, non_negative lengths", {
-  sfm <- stockflow()
-  sfm <- update(sfm, c("A", "B"), type = c("stock", "stock"), doc = c("d1", "d2"), non_negative = c(TRUE, FALSE))
-  vars <- as.data.frame(sfm)
-  expect_true(vars[vars[["name"]] == "A", "non_negative"])
-  expect_false(vars[vars[["name"]] == "B", "non_negative"])
+test_that("update() takes a doc for each variable", {
+  vars <- as.data.frame(update(stockflow(), c("A", "B"), type = c("stock", "stock"), doc = c("d1", "d2")))
+  expect_equal(vars[["doc"]], c("d1", "d2"))
+})
+
+test_that("variables can be added to a model saved in an earlier version, which has other columns", {
+  sfm <- stock(stockflow(), A, eqn = 1)
+  sfm[["variables"]][["non_negative"]] <- FALSE
+  sfm[["sim_settings"]][["keep_nonnegative_flow"]] <- TRUE
+  sfm <- flow(update(sfm, A, eqn = 2), f, eqn = A, to = A)
+  expect_equal(as.data.frame(sfm)[["name"]], c("A", "f"))
+  expect_successful_simulation(sfm)
 })
 
 
@@ -386,7 +387,7 @@ test_that("stock() creates a stock and forwards all parameters", {
   sfm <- stockflow()
   sfm <- stock(sfm, "Pop",
     eqn = "100",
-    label = "Population", doc = "total pop", non_negative = TRUE
+    label = "Population", doc = "total pop"
   )
 
   v <- as.data.frame(sfm)
@@ -396,14 +397,12 @@ test_that("stock() creates a stock and forwards all parameters", {
   expect_equal(v[["eqn"]], "100")
   expect_equal(v[["label"]], "Population")
   expect_equal(v[["doc"]], "total pop")
-  expect_true(v[["non_negative"]])
 })
 
 test_that("flow() creates a flow and forwards to/from", {
   sfm <- stockflow() |> stock(c("S1", "S2"))
   sfm <- flow(sfm, "F1",
-    eqn = "S1 * 0.5", from = "S1", to = "S2",
-    non_negative = TRUE
+    eqn = "S1 * 0.5", from = "S1", to = "S2"
   )
 
   v <- sfm[["variables"]]
@@ -412,7 +411,6 @@ test_that("flow() creates a flow and forwards to/from", {
   expect_equal(f[["eqn"]], "S1 * 0.5")
   expect_equal(f[["from"]], "S1")
   expect_equal(f[["to"]], "S2")
-  expect_true(f[["non_negative"]])
 })
 
 test_that("auxiliary() creates an aux and forwards parameters", {

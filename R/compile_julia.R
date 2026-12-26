@@ -63,11 +63,9 @@ compile_julia_model <- function(object) {
       paste0("(; ", paste(constants, collapse = ", "), ") = ", P[["parameter_name"]])
     },
     sprintf("%s = %s[%d]", stocks, P[["state_name"]], seq_along(stocks)),
-    nonneg_stock_reads(object, "Julia"),
     if (nzchar(dynamic)) c("", "# Auxiliaries and flows", dynamic),
     "", "# Change in the stocks",
     stock_changes,
-    nonneg_stock_guards(object, "Julia"),
     if (length(recorded[["names"]]) > 0) {
       c(
         "", "# The auxiliaries and flows to save, in this order:",

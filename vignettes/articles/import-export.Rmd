@@ -96,7 +96,7 @@ The equations of the model are translated to R. If something cannot be imported,
 
 * Conveyors, which become regular stocks; actions; and the minimum and maximum of a variable. To check whether the values of a simulation stay within limits, use `unit_test()`.
 
-* sdbuildR provides only minimal support for non-negative stocks and flows. Specifically, setting stocks to non-negative will constrain the stocks to remain non-negative, but will not adjust the corresponding flows. In any case, enforcing either stocks or flows to be non-negative is not recommended, as it may mask model misspecification. Stocks and flows that logically cannot be negative (e.g., animals or deaths) should ideally remain non-negative as a result of the model's equations and parameters, rather than by forcing them to be non-negative.
+* Stocks that cannot go below zero. A message names the stocks that have this setting in Insight Maker. If one of them goes below zero, limit its outflows in their equations, such as `min(outflow, stock / dt)` (see `?nonnegative`). Better still, change the model such that this cannot happen: a negative number of animals often means that something is missing, such as fewer deaths when there are fewer animals. Flows that cannot be negative in Insight Maker are imported with `nonnegative()` around their equation.
 
 ---
 

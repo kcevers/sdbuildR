@@ -64,7 +64,6 @@ empty_assemble <- function() {
     # R: the parts of the script that do not depend on the run
     times = "",
     static = list(script = "", par_names = character(0)),
-    nonneg_stocks = empty_nonneg_stocks(),
     # R: the model function of the last run; Julia: the model code
     ode = "",
     # Julia: the auxiliaries and flows the model function records
@@ -100,7 +99,7 @@ complete_assemble <- function(assemble) {
 # hash mid-assembly -- which would otherwise defeat the cache short-circuit.
 input_var_cols <- function() {
   c(
-    "name", "type", "eqn", "label", "doc", "non_negative",
+    "name", "type", "eqn", "label", "doc",
     "to", "from", "source", "interpolation", "extrapolation", "xpts", "ypts"
   )
 }
@@ -111,7 +110,7 @@ input_var_cols <- function() {
 codegen_sim_setting_names <- function() {
   c(
     "method", "start", "stop", "dt", "save_by", "save_times", "save_length",
-    "time_units", "language", "keep_nonnegative_stock", "keep_nonnegative_flow"
+    "time_units", "language"
   )
 }
 
@@ -155,7 +154,6 @@ empty_variables <- function() {
     eqn = character(0),
     label = character(0),
     doc = character(0),
-    non_negative = logical(0),
     # Flow-specific
     to = character(0),
     from = character(0),
@@ -186,7 +184,6 @@ get_variable_row <- function(name, type,
                              eqn = "0",
                              label = name,
                              doc = "",
-                             non_negative = FALSE,
                              to = "",
                              from = "",
                              xpts = NULL,
@@ -200,7 +197,6 @@ get_variable_row <- function(name, type,
     eqn = eqn %||% "0",
     label = label %||% name,
     doc = doc %||% "",
-    non_negative = non_negative %||% FALSE,
     to = if (type == "flow") (to %||% "") else "",
     from = if (type == "flow") (from %||% "") else "",
     source = if (type == "lookup") (source %||% "") else "",
@@ -240,7 +236,6 @@ add_variable_row <- function(object, name, type,
                              eqn,
                              label,
                              doc,
-                             non_negative,
                              to,
                              from,
                              xpts,
@@ -255,8 +250,8 @@ add_variable_row <- function(object, name, type,
   }
   new_row <- do.call(get_variable_row, arg)
 
-  # Add to variables data frame
-  object[["variables"]] <- rbind(object[["variables"]], new_row)
+  # Add to variables data frame, without the columns that only earlier versions had
+  object[["variables"]] <- rbind(object[["variables"]][names(new_row)], new_row)
 
   object
 }
@@ -287,10 +282,6 @@ new_sim_settings <- function() {
   spec_defaults[["spread"]] <- "quantile"
   spec_defaults[["quantiles"]] <- c(0.025, 0.975)
   spec_defaults
-}
-
-empty_nonneg_stocks <- function() {
-  list(func_def = "", root_arg = "", check_root = "")
 }
 
 #' Create new object of class [`stockflow`][stockflow]
@@ -743,22 +734,10 @@ report_name_change <- function(old_names, new_names) {
 #'
 get_building_block_prop <- function() {
   list(
-    "stock" = c(
-      "name", "type", "eqn", "label", "doc",
-      "non_negative"
-    ),
-    "flow" = c(
-      "name", "type", "eqn", "to", "from", "label", "doc",
-      "non_negative"
-    ),
-    "constant" = c(
-      "name", "type", "eqn", "label", "doc",
-      "non_negative"
-    ),
-    "aux" = c(
-      "name", "type", "eqn", "label", "doc",
-      "non_negative"
-    ),
+    "stock" = c("name", "type", "eqn", "label", "doc"),
+    "flow" = c("name", "type", "eqn", "to", "from", "label", "doc"),
+    "constant" = c("name", "type", "eqn", "label", "doc"),
+    "aux" = c("name", "type", "eqn", "label", "doc"),
     "lookup" = c("name", "type", "label", "xpts", "ypts", "source", "interpolation", "extrapolation", "doc"),
     "func" = c("name", "type", "eqn", "label", "doc")
   )
@@ -779,7 +758,7 @@ get_building_block_prop <- function() {
 #' @returns A data.frame with one row per model component.
 #'   Common columns include \code{type} (component type), \code{name} (variable name),
 #'   \code{eqn} (equation), and \code{label} (descriptive label). Additional columns may include \code{to}, \code{from},
-#'   \code{non_negative}, and others depending on variable types. The exact columns returned
+#'   and others depending on variable types. The exact columns returned
 #'   depend on the \code{type} and \code{properties} arguments. Returns an empty data.frame
 #'   if no components match the filters.
 #' @export
@@ -913,7 +892,7 @@ as.data.frame.stockflow <- function(x,
   }
 
   # Reorder columns
-  order_first <- c("type", "name", "eqn", "label", "to", "from", "non_negative")
+  order_first <- c("type", "name", "eqn", "label", "to", "from")
 
   # Get columns to prioritize (in order_first order)
   cols_first <- intersect(order_first, names(df))

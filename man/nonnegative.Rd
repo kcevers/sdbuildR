@@ -13,12 +13,24 @@ nonnegative(x)
 \code{x}, with 0 for each negative value
 }
 \description{
-Replace negative values by zero.
+Replace negative values by zero, for instance in the equation of a flow that can only go in one direction.
+}
+\details{
+To keep a stock from going below zero, limit its outflows:
+\itemize{
+\item An outflow that is proportional to the stock, such as \code{rate * stock}, becomes smaller as the stock does.
+\item An outflow that does not depend on the stock, such as \code{demand}, can be at most what is left: \code{min(demand, stock / dt)}. With the solver \code{"euler"}, the stock then ends at zero, up to a rounding error such as -1e-16. If there is a second outflow, it can take what the first one leaves: \code{min(demand_2, stock / dt - outflow_1)}.
+}
 }
 \examples{
-nonnegative(NA)
-nonnegative(-1)
 nonnegative(c(-1, 2))
+
+# At most what is left in the stock flows out
+sfm <- stockflow() |>
+  stock(water, eqn = 5) |>
+  flow(drain, eqn = min(2, water / dt), from = water) |>
+  sim_settings(stop = 5, dt = 0.5)
+plot(simulate(sfm))
 
 }
 \concept{internal}

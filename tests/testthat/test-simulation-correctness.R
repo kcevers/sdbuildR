@@ -1,45 +1,27 @@
 # Correctness fixes found while revising the manuscript
 
-nonneg_model <- function(language = "R") {
-  stockflow() |>
-    sim_settings(
-      stop = 5, dt = 0.1, keep_nonnegative_stock = TRUE, save_by = 1,
-      language = language
-    ) |>
-    stock(X, eqn = 1, non_negative = TRUE) |>
-    flow(drain, eqn = 3, from = X)
+expect_limited_outflows <- function(language) {
+  sfm <- stockflow() |>
+    stock(A, eqn = 5) |>
+    stock(B, eqn = 0) |>
+    stock(C, eqn = 0) |>
+    flow(first, eqn = min(2, A / dt), from = A, to = B) |>
+    flow(second, eqn = min(1, A / dt - first), from = A, to = C) |>
+    sim_settings(stop = 5, dt = 1, language = language)
+  wide <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")
+  # The same values as in Insight Maker with a non-negative stock
+  expect_equal(wide[["A"]], c(5, 2, 0, 0, 0, 0))
+  expect_equal(wide[["B"]], c(0, 2, 4, 4, 4, 4))
+  expect_equal(wide[["C"]], c(0, 1, 1, 1, 1, 1))
 }
 
-test_that("non-negative stocks are clamped at zero in R", {
-  # Used to fail with "object 'init' not found"
-  sim <- simulate(nonneg_model("R"), quiet = TRUE)
-  x <- as.data.frame(sim, direction = "wide")[["X"]]
-  expect_true(all(x >= 0))
-  expect_equal(x, c(1, 0, 0, 0, 0, 0), tolerance = 1e-10)
-
-  # Equations see the stock as >= 0, so sqrt() of it never gives NaN
-  sfm <- nonneg_model("R") |> flow(f2, eqn = sqrt(X), from = X)
-  x <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")[["X"]]
-  expect_false(anyNA(x))
-  expect_true(all(x >= 0))
-
-  # keep_nonnegative_stock = FALSE ignores the property
-  sim <- simulate(sim_settings(nonneg_model("R"), keep_nonnegative_stock = FALSE), quiet = TRUE)
-  expect_lt(min(as.data.frame(sim, direction = "wide")[["X"]]), 0)
+test_that("a stock with limited outflows stays at zero, as described in ?nonnegative", {
+  expect_limited_outflows("R")
 })
 
-test_that("non-negative stocks are clamped at zero in Julia, as in R", {
+test_that("a stock with limited outflows stays at zero in Julia", {
   skip_if_julia_not_ready()
-  # Used to oscillate: 1, 0.2, 0.4, 0.1, 0.2, 0.4
-  sim <- simulate(nonneg_model("Julia"), quiet = TRUE)
-  x <- as.data.frame(sim, direction = "wide")[["X"]]
-  expect_true(all(x >= 0))
-  expect_equal(x, c(1, 0, 0, 0, 0, 0), tolerance = 1e-10)
-
-  # sqrt() of a stock at zero used to be a DomainError risk
-  sfm <- nonneg_model("Julia") |> flow(f2, eqn = sqrt(X), from = X)
-  x <- as.data.frame(simulate(sfm, quiet = TRUE), direction = "wide")[["X"]]
-  expect_true(all(x >= 0))
+  expect_limited_outflows("Julia")
 })
 
 test_that("sqrt() of a negative stock is NaN in R and in Julia", {

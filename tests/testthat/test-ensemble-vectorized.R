@@ -216,13 +216,12 @@ test_that("the settings for saving are the same as for separate simulations", {
   expect_same_at_once(only_a_stock)
 })
 
-test_that("non-negative stocks and flows are the same as in separate simulations", {
-  model <- random_model(keep_nonnegative_stock = TRUE, keep_nonnegative_flow = TRUE) |>
-    update(S, non_negative = TRUE) |>
-    update(growth, non_negative = TRUE) |>
-    flow(out, eqn = 3, from = S)
+test_that("limited flows are the same as in separate simulations", {
+  model <- random_model() |>
+    update(growth, eqn = nonnegative(0.1 * S - 0.05 * P)) |>
+    flow(out, eqn = min(3, S / dt), from = S)
   sims <- expect_same_at_once(model)
-  expect_equal(min(sims$df$value[sims$df$variable == "S"]), 0)
+  expect_equal(min(sims$df$value[sims$df$variable == "S"]), 0, tolerance = 0.01)
   expect_same_at_once(sim_settings(model, method = "rk4"))
 })
 

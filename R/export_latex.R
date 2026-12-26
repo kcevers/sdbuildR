@@ -22,7 +22,6 @@ export_latex_ <- function(object, symbols = NULL, call = rlang::caller_env()) {
   for (col in c("name", "type", "eqn", "label", "to", "from", "source")) {
     if (!col %in% names(df)) df[[col]] <- rep("", nrow(df))
   }
-  if (!"non_negative" %in% names(df)) df[["non_negative"]] <- rep(FALSE, nrow(df))
 
   is_input <- df[["type"]] == "constant" &
     vapply(df[["eqn"]], latex_is_input_signal, logical(1))
@@ -54,9 +53,6 @@ export_latex_ <- function(object, symbols = NULL, call = rlang::caller_env()) {
       rhs <- paste0(rhs, if (nzchar(rhs)) " - " else "-", paste(outflows, collapse = " - "))
     }
     if (!nzchar(rhs)) rhs <- "0"
-    if (isTRUE(as.logical(df[["non_negative"]][i]))) {
-      rhs <- paste0(rhs, " \\qquad (", vars[[nm]], " \\geq 0)")
-    }
     stock_rows <- c(stock_rows, paste0(latex_derivative(vars[[nm]]), " &= ", rhs))
   }
 
@@ -65,9 +61,6 @@ export_latex_ <- function(object, symbols = NULL, call = rlang::caller_env()) {
   for (i in which(df[["type"]] %in% c("flow", "aux"))) {
     rel <- latex_relation(df[["eqn"]][i])
     rhs <- latex_eqn(df[["eqn"]][i], env)
-    if (df[["type"]][i] == "flow" && isTRUE(as.logical(df[["non_negative"]][i]))) {
-      rhs <- paste0("\\max", latex_paren(paste0("0, ", rhs)))
-    }
     def_rows <- c(def_rows, paste0(vars[[df[["name"]][i]]], " &", rel, " ", rhs))
   }
   for (i in which(has_source)) {

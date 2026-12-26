@@ -129,7 +129,7 @@ export_desolve_ <- function(object, call = rlang::caller_env()) {
 
   only_stocks <- isTRUE(object[["sim_settings"]][["only_stocks"]])
 
-  # Pre-assemble all static components (times, funcs, static, nonneg, ordering),
+  # Pre-assemble all static components (times, funcs, static, ordering),
   # then refuse a model that could not run, as simulate() does
   object <- pre_assemble_components(object)
   check_summary_diagnostics(object, call = call)

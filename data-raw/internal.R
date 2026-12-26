@@ -60,7 +60,6 @@ P <- list(
   intermediary_names = "intermediary_names",
   rootfun_name = "rootfun",
   eventfun_name = "eventfun",
-  nonneg_stock_name = "nonneg_stock",
   saveat_func = "saveat_func",
   init_sdbuildR = "init_sdbuildR"
 )

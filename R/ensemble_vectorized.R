@@ -415,9 +415,7 @@ vectorized_model <- function(object, runs, only_stocks, vars) {
   equations <- gather_dynamic_equations(object, object[["assemble"]][["ordering"]])[["eqns"]]
   # The statements of compile_ode()
   statements <- parse(text = c(
-    nonneg_stock_reads(object, "R"), equations,
-    gather_stock_changes(object, assign_op = "<-", language = "R"),
-    nonneg_stock_guards(object, "R")
+    equations, gather_stock_changes(object, assign_op = "<-", language = "R")
   ), keep.source = FALSE)
 
   body <- lapply(stocks[["name"]], function(name) {

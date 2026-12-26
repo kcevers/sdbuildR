@@ -18,8 +18,6 @@ sim_settings(
   language = "R",
   only_stocks = TRUE,
   vars = NULL,
-  keep_nonnegative_stock = FALSE,
-  keep_nonnegative_flow = TRUE,
   save_sims = FALSE,
   central = c("mean", "median"),
   spread = "quantile",
@@ -79,15 +77,6 @@ down the simulation. Defaults to \code{TRUE}.}
 Use this to keep selected flows or auxiliaries without saving every model
 variable. If specified, this overrides \code{only_stocks}. Pass \code{NULL}, \code{""},
 or an empty character vector to clear a previous \code{vars} setting.}
-
-\item{keep_nonnegative_stock}{If \code{TRUE}, stocks created with
-\code{non_negative = TRUE} are kept from going below zero: when a step would take
-such a stock below zero, its net change is limited so that it lands exactly
-on zero. If \code{FALSE}, the \code{non_negative} property of stocks is ignored.
-Defaults to \code{FALSE}.}
-
-\item{keep_nonnegative_flow}{If \code{TRUE}, keeps original non-negativity setting
-of flows. Defaults to \code{TRUE}.}
 
 \item{save_sims}{If \code{TRUE}, individual simulations are retained in
 \code{\link[=ensemble]{ensemble()}} output. Defaults to \code{FALSE}.}

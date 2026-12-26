@@ -608,18 +608,6 @@
 }
 
 
-.validate_non_negative_arg <- function(non_negative) {
-  if (!is.null(non_negative)) {
-    if (!all(is.logical(non_negative))) {
-      cli::cli_abort(c(
-        "Invalid {.arg non_negative} argument.",
-        "x" = "The {.arg non_negative} must be {.cls logical}."
-      ))
-    }
-  }
-  non_negative
-}
-
 .validate_doc_arg <- function(doc) {
   if (!is.null(doc)) {
     if (!inherits(doc, "character")) {
@@ -739,7 +727,7 @@
 #' @noRd
 update_variable_row <- function(object, type, name,
                                 eqn, label, doc,
-                                non_negative, to, from,
+                                to, from,
                                 xpts, ypts, source,
                                 interpolation, extrapolation) {
   # Identify which arguments were passed
@@ -758,7 +746,6 @@ update_variable_row <- function(object, type, name,
   }
   if ("label" %in% passed_arg) object[["variables"]][idx_var, "label"] <- label
   if ("doc" %in% passed_arg) object[["variables"]][idx_var, "doc"] <- doc
-  if ("non_negative" %in% passed_arg) object[["variables"]][idx_var, "non_negative"] <- non_negative
 
   # Update flow properties
   if ("to" %in% passed_arg && type == "flow") {
@@ -836,10 +823,7 @@ update_variable_row <- function(object, type, name,
 stock <- function(object, name,
                   eqn = 0,
                   label = name,
-                  doc = "",
-                  non_negative = FALSE
-                  # inflow, outflow
-) {
+                  doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -878,8 +862,7 @@ flow <- function(object, name,
                  to = NULL,
                  from = NULL,
                  label = name,
-                 doc = "",
-                 non_negative = FALSE) {
+                 doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -914,8 +897,7 @@ flow <- function(object, name,
 constant <- function(object, name,
                      eqn = 0,
                      label = name,
-                     doc = "",
-                     non_negative = FALSE) {
+                     doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -951,8 +933,7 @@ constant <- function(object, name,
 auxiliary <- function(object, name,
                       eqn = 0,
                       label = name,
-                      doc = "",
-                      non_negative = FALSE) {
+                      doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -1044,8 +1025,7 @@ lookup <- function(object, name,
                    interpolation = "linear",
                    extrapolation = "nearest",
                    label = name,
-                   doc = "",
-                   non_negative = FALSE) {
+                   doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -1060,7 +1040,7 @@ lookup <- function(object, name,
 
 .validate_build_args <- function(name, type, label, eqn, to, from,
                                  xpts, ypts, source, interpolation, extrapolation,
-                                 non_negative, doc) {
+                                 doc) {
   # Only validate arguments that were passed
   passed_arg <- names(match.call())[-1] # Exclude function name
   out <- list()
@@ -1111,11 +1091,6 @@ lookup <- function(object, name,
   }
   if ("source" %in% passed_arg) {
     out$source <- .validate_source_arg(source)
-  }
-
-  # Validate non_negative
-  if ("non_negative" %in% passed_arg) {
-    out$non_negative <- .validate_non_negative_arg(non_negative)
   }
 
   # Validate doc
@@ -1179,19 +1154,19 @@ lookup <- function(object, name,
 #'
 #' @section Stocks: Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows. The equation of a stock is its initial value, which can depend on any other variable.
 #'
-#' The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 #'
 #' @section Flows: Flows move material and information through the system. Stocks can only decrease or increase through flows. A flow must flow from and/or flow to a stock. If a flow is not flowing from a stock, the source of the flow is outside of the model boundary. Similarly, if a flow is not flowing to a stock, the destination of the flow is outside the model boundary. Flows are defined in units of material or information moved over time, such as birth rates, revenue, and sales.
 #'
-#' The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label" and "doc".
 #'
 #' @section Constants: Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They are computed once, at the start of the simulation. They can depend on any other variable, of which they use the value at the start.
 #'
-#' The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 #'
 #' @section Auxiliaries: Auxiliaries are dynamic variables that change over time. They are used for intermediate calculations in the system, and can depend on other flows, auxiliaries, constants, and stocks.
 #'
-#' The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 #'
 #' @section Graphical functions: Graphical functions, also known as table or lookup functions, are interpolation functions used to define the desired output (y) for a specified input (x). They are defined by a set of x- and y-domain points, which are used to create a piecewise linear function. The interpolation method defines the behavior of the graphical function between x-points ("constant" to return the value of the previous x-point, "linear" to linearly interpolate between defined x-points), and the extrapolation method defines the behavior outside of the x-points ("NA" to return NA values outside of defined x-points, "nearest" to return the value of the closest x-point).
 #'
@@ -1215,7 +1190,7 @@ lookup <- function(object, name,
 #' stock(sfm, !!my_name, eqn = 100)
 #' ```
 #'
-#' The `label`, `doc`,  `non_negative`, `xpts`, `ypts`,
+#' The `label`, `doc`, `xpts`, `ypts`,
 #' `interpolation`, and `extrapolation` arguments are not affected by NSE
 #' and are evaluated normally.
 #'
@@ -1226,7 +1201,6 @@ lookup <- function(object, name,
 #' @param eqn Equation (or initial value in the case of stocks). Accepts a bare expression (e.g., `a * b + 1`), a string (`"a * b + 1"`), or a numeric value. Use `!!` to inject from a variable. Defaults to `0`.
 #' @param to Target of flow. Accepts a bare symbol or string. Must be a stock in the model. Defaults to `NULL` to indicate no target.
 #' @param from Source of flow. Accepts a bare symbol or string. Must be a stock in the model. Defaults to `NULL` to indicate no source.
-#' @param non_negative If TRUE, variable is enforced to be non-negative (i.e., strictly 0 or positive). Defaults to `FALSE`.
 #' @param xpts Only for graphical functions: vector of x-domain points. Must be of the same length as ypts.
 #' @param ypts Only for graphical functions: vector of y-domain points. Must be of the same length as xpts.
 #' @param source Only for graphical functions: name of the variable which will serve as the input to the graphical function. Accepts a bare symbol or string. Defaults to `NULL`.
@@ -1242,7 +1216,7 @@ lookup <- function(object, name,
 #' - Auxiliaries require: 'eqn'
 #' - Graphical functions require: 'xpts', 'ypts'
 #'
-#' Optional columns for all types: 'label', 'doc', 'non_negative'
+#' Optional columns for all types: 'label', 'doc'
 #' Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
 #'
 #' 'xpts' and 'ypts' are list columns with a numeric vector for each row, or text such as "0, 5, 10".
@@ -1356,7 +1330,6 @@ update.stockflow <- function(object, name, type = NULL,
                              label = name,
                              doc = "",
                              to = NULL, from = NULL,
-                             non_negative = FALSE,
                              xpts = NULL, ypts = NULL,
                              source = NULL,
                              interpolation = "linear",
