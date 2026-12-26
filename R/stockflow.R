@@ -872,15 +872,7 @@ as.data.frame.stockflow <- function(x,
       cli::cli_abort(c("x" = "At least one {.arg vars} must be specified"))
     }
 
-    # Check if variables exist
-    idx_exist <- vars %in% df[["name"]]
-    if (!all(idx_exist)) {
-      missing_names <- vars[!idx_exist]
-      cli::cli_abort(c(
-        "Variable{cli::qty(length(missing_names))}{?s} not found in model.",
-        "x" = "{.code {missing_names}} {cli::qty(length(missing_names))}{?does/do} not exist."
-      ))
-    }
+    .check_in_model(vars, df[["name"]])
     df <- df[df[["name"]] %in% vars, , drop = FALSE]
     if (nrow(df) == 0) {
       return(df)

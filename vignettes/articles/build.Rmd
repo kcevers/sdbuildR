@@ -648,8 +648,8 @@ pl
 
 ```{r echo=FALSE}
 functions_table <- data.frame(
-  Function = c("`stockflow()`", "`stock()`", "`flow()`", "`constant()`", "`aux()`", "`lookup()`", "`update()`", "`simulate()`", "`plot()`", "`summary()`", "`as.data.frame()`", "`sim_settings()`", "`meta()`", "`export_model()`"),
-  Purpose = c("Create empty model or load template", "Add or modify a stock", "Add or modify a flow", "Add or modify a constant", "Add or modify an auxiliary", "Add or modify a lookup function", "Add or modify any variable (generic)", "Simulate model", "Plot model diagram or simulation", "Run model diagnostics", "Get model properties in a dataframe", "Modify simulation specifications", "Modify model metadata", "Export models to other formats")
+  Function = c("`stockflow()`", "`stock()`", "`flow()`", "`constant()`", "`aux()`", "`lookup()`", "`update()`", "`simulate()`", "`plot()`", "`summary()`", "`feedback_loops()`", "`as.data.frame()`", "`sim_settings()`", "`meta()`", "`export_model()`"),
+  Purpose = c("Create empty model or load template", "Add or modify a stock", "Add or modify a flow", "Add or modify a constant", "Add or modify an auxiliary", "Add or modify a lookup function", "Add or modify any variable (generic)", "Simulate model", "Plot model diagram or simulation", "Run model diagnostics", "List the feedback loops of a model", "Get model properties in a dataframe", "Modify simulation specifications", "Modify model metadata", "Export models to other formats")
 )
 
 kableExtra::kbl(functions_table,

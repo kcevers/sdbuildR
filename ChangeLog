@@ -71,6 +71,20 @@ For version 2.2.3 and before, see NEWS.md.
   symbol of each variable (e.g. `symbols = c(energy = "E")`), or writes each
   variable as its label (`symbols = "label"`).
 
+## Feedback loops
+
+* `feedback_loops()` lists the feedback loops of a model with
+  `igraph::simple_cycles()`, which needs igraph 2.2.0. The links come from the
+  equations of flows, auxiliaries and lookups with a `source`, and from the `from`
+  and `to` of flows. The initial values of stocks are left out. A lookup that is
+  called, as in `effect(x)`, is not a link itself, as its `source` has no influence
+  there. In models with more than 1,000 loops, only the shortest are listed (all
+  loops up to a certain length), unless `max_length` is set: the World3 model has
+  334,599 loops.
+
+* The loops have no label for reinforcing or balancing, as this can differ between
+  simulations and change over time.
+
 ## Importing from Insight Maker
 
 * `import_insightmaker()` is rewritten. It now reads equations by the rules of

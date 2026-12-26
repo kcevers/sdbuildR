@@ -40,6 +40,10 @@
   its appendix. `symbols` sets the symbol of each variable, e.g.
   `symbols = c(energy = "E")`.
 
+* `feedback_loops()` lists the feedback loops of a model, such as
+  `infected -> new_infections -> infected`. `name` keeps only the loops through
+  certain variables.
+
 * A failed unit test now says which variable did not behave as expected, when, and
   by how much, e.g. "infected first reaches 100 at time 2.45 (100.5)".
 

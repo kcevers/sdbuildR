@@ -167,6 +167,7 @@ find_free_names <- function(expr) {
 #' @returns List, with for each model variable what other variables it depends on, or if \code{reverse = TRUE}, which variables depend on it
 #' @concept build
 #' @export
+#' @seealso [feedback_loops()]
 #'
 #' @examples
 #' sfm <- stockflow("sir")
@@ -210,15 +211,7 @@ dependencies <- function(object, name = NULL, type = NULL, reverse = FALSE) {
       cli::cli_abort(c("x" = "At least one {.arg name} must be specified"))
     }
 
-    # Check if names exist
-    idx_exist <- name %in% names(dep)
-    if (!all(idx_exist)) {
-      missing_names <- name[!idx_exist]
-      cli::cli_abort(c(
-        "Variable{cli::qty(length(missing_names))}{?s} not found in model.",
-        "x" = "{.code {missing_names}} {cli::qty(length(missing_names))}{?does/do} not exist."
-      ))
-    }
+    .check_in_model(name, names(dep))
     dep <- dep[name]
   }
 
@@ -231,6 +224,25 @@ dependencies <- function(object, name = NULL, type = NULL, reverse = FALSE) {
   }
 
   dep
+}
+
+
+#' Stop if variables are not in the model
+#'
+#' @param name Variable names.
+#' @param existing Names of the variables in the model.
+#' @param call Execution environment of the user-facing function.
+#' @returns `NULL` invisibly; aborts otherwise.
+#' @noRd
+.check_in_model <- function(name, existing, call = rlang::caller_env()) {
+  missing_names <- setdiff(name, existing)
+  if (length(missing_names) > 0L) {
+    cli::cli_abort(c(
+      "Variable{cli::qty(length(missing_names))}{?s} not found in model.",
+      "x" = "{.code {missing_names}} {cli::qty(length(missing_names))}{?does/do} not exist."
+    ), call = call)
+  }
+  invisible(NULL)
 }
 
 
