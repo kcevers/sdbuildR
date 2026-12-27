@@ -396,7 +396,8 @@ template_registry <- function() {
             to = "recovery", label = "Recovery change"
           ) |>
           update(c("a", "b", "tau", "input_current"), "constant",
-            eqn = c("0.7", "0.8", "12.5", "0.5")
+            eqn = c("0.7", "0.8", "12.5", "0.5"),
+            label = c("a", "b", "tau", "Input current")
           )
       }
     ),
