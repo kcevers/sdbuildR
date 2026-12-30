@@ -95,6 +95,20 @@ test_that("apply_webfont() attaches CSS and marks the widget", {
 })
 
 
+test_that("plotly plots are drawn again once their webfont has loaded", {
+  hooks <- function(pl) pl$jsHooks$render
+  pl <- apply_webfont(plotly::plot_ly(), "eb-garamond")
+  expect_length(hooks(pl), 1)
+  expect_match(hooks(pl)[[1]]$code, "Plotly.redraw", fixed = TRUE)
+  expect_identical(hooks(pl)[[1]]$data, "eb-garamond")
+
+  # Not needed for system fonts, or for diagrams, which plotly does not draw
+  expect_null(hooks(apply_webfont(plotly::plot_ly(), "Times New Roman")))
+  code <- vapply(hooks(plot(stockflow("sir"))), `[[`, character(1), "code")
+  expect_no_match(code, "Plotly.redraw", fixed = TRUE)
+})
+
+
 test_that("plot methods attach webfonts for webfont ids", {
   sfm <- stockflow("sir")
 
