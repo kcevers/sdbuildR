@@ -164,7 +164,7 @@ We further add a model name and description to the model metadata:
 sfm <- sfm |>
   meta(
     name = "Queue Model",
-    description = "A simple model of a queue of people waiting for service"
+    caption = "A simple model of a queue of people waiting for service"
   )
 ```
 
@@ -319,11 +319,11 @@ order_vars <- c("leave", "service", "service_rate")
 plot(sfm, show_constants = TRUE, align = order_vars, order = order_vars, spacing = .5)
 ```
 
-Similarly, we can add an auxiliary to track satisfaction: the fraction of people leaving the queue who are served, rather than abandoning it out of frustration:
+Similarly, we can add an auxiliary to track satisfaction: the fraction of people leaving the queue who are served, rather than abandoning it out of frustration. This fraction is `service / (service + leave)`. However, when the queue is empty, both flows are zero, and the fraction is undefined (0 / 0). Dividing both flows by `people` gives the same fraction, but one that is also defined for an empty queue:
 
 ```{r}
 sfm <- sfm |>
-  aux(satisfaction, eqn = service / (service + leave), label = "Satisfaction")
+  aux(satisfaction, eqn = service_rate / (service_rate + people^9), label = "Satisfaction")
 ```
 
 

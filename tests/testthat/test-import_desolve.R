@@ -285,7 +285,7 @@ import_exported <- function(sfm) {
   script <- export_model(sfm, format = "deSolve")
   env <- new.env(parent = globalenv())
   eval(parse(text = script), env)
-  import_desolve(env$ode_func, env$constants, env$init, env$times, method = "euler")
+  import_desolve(env$ode_func, env$constants, env$init, env$times, method = sfm$sim_settings$method)
 }
 
 test_that("import_desolve() gives back a model that was exported to deSolve", {

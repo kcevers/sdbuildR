@@ -123,6 +123,13 @@
 * The size of the noise in the `cusp` template depended on `dt`. The new section
   "Random noise in flows" of `?sim_settings` explains how to add noise to a model.
 
+* The templates `predator_prey`, `lorenz`, `rossler`, `chua`, `duffing` and
+  `vanderpol` now use `method = "rk4"`, as Euler's method was too inaccurate: the
+  cycles of `predator_prey` kept growing.
+
+* In the `queue` template, `satisfaction` was `NaN` at the start. The `cusp` template
+  now has two stable equilibria, and enough noise to jump between them.
+
 * `nonnegative()` of a vector gave only the largest value.
 
 * In R, a lookup with a `source` was missing from plots and from the output with

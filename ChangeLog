@@ -300,6 +300,22 @@ For version 2.2.3 and before, see NEWS.md.
   simulation blow up where the same model ran fine in R. They now use the same
   settings as deSolve: steps of at most `dt` and tolerances of `1e-6`.
 
+* Corrections to the templates. Their version numbers are unchanged.
+    * `predator_prey`, `lorenz`, `rossler`, `chua`, `duffing` and `vanderpol` use
+      `method = "rk4"` instead of `"euler"`, with the same `dt` of 0.01. With Euler,
+      the prey peaks of `predator_prey` grew from 50 to 61 by time 200, and z in
+      `lorenz` reached 53.6 instead of 47.8 (compared with `deSolve::lsoda()` at a
+      tolerance of 1e-10).
+    * `satisfaction` in `queue` was `service / (service + leave)`, which is 0/0 when
+      the queue is empty. It is now `service_rate / (service_rate + people^9)`, which
+      is the same for all other values.
+    * `cusp` has `a = 0` instead of 2. With `b = 2`, `a = 2` is outside the cusp, so
+      that there was only one equilibrium. `sigma` is 0.7 instead of 0.1: with 0.1,
+      `x` never jumped to the other equilibrium in 6 simulations, with 0.7 it jumped
+      2 to 8 times.
+    * `fitzhugh_nagumo` has no time unit, as the model is dimensionless.
+    * All templates have a caption.
+
 * The noise term in the `cusp` template was scaled such that its size depended
   on `dt`; it is now `sigma * rnorm(1) / sqrt(dt)`. See the new "Random noise in
   flows" section of `?sim_settings`.
