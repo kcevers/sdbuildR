@@ -101,6 +101,55 @@ For version 2.2.3 and before, see NEWS.md.
 * The loops have no label for reinforcing or balancing, as this can differ between
   simulations and change over time.
 
+## Equilibria, phase planes and bifurcations
+
+* `equilibria()` finds the equilibria in the range that the user gives for each stock.
+  It searches with Newton's method from 300 random states (`nleqslv::searchZeros()`; nleqslv is
+  a new import, and has no dependencies). Half of the states have some stocks at zero, as
+  many equilibria do. The stability follows from the eigenvalues of the slopes. Everything
+  is computed in parts of the range, so that stocks can have very different sizes.
+    * The model as a function comes from the R code of `simulate()` (`model_function()`),
+      so equations mean the same as in a simulation.
+    * If nothing flows into or out of a group of stocks, one of them follows from the
+      others (`fixed_totals()`). Without this, a closed model such as SIR would seem to
+      have infinitely many equilibria for each total.
+    * There is no default range on purpose: with one, users could think that equilibria
+      outside it do not exist.
+    * A model that depends on chance is refused, by comparing the change in the stocks
+      for three seeds. The equations of a model that depends on time are used as they are
+      at the start, with a message.
+
+* `phase_plane()` computes the nullclines with `grDevices::contourLines()`, and the paths with
+  `deSolve::ode()`.
+
+* `bifurcations()` sends the Julia code of a model to an extension of
+  SystemDynamicsBuildR.jl, which follows the equilibria with BifurcationKit.jl. Julia
+  only loads BifurcationKit when `bifurcations()` is first used in a session, which takes about
+  6 s; the first diagram takes about 7 s more. The first simulation in Julia after that
+  takes about 6 s longer, once per session, as Julia compiles its code again.
+
+* The tests compare the results with equilibria and bifurcations that follow by hand,
+  with random models of which the answer is known, and with simulations (cycles).
+
+## Installing the Julia environment
+
+* `install_julia_env(extras = )` installs optional parts, which `julia_extras()` lists. The
+  choice is saved in `env_meta.dcf`, and kept at every rebuild, also for a new Julia
+  version. If an extra cannot be installed, simulating still works. The versions are
+  decided in the `Project.toml` of SystemDynamicsBuildR.jl.
+
+* The environment is built in a new folder and tried in a new Julia session, and only then
+  replaces the old one. Before, the old one was deleted first, so a failed or interrupted
+  installation left nothing that worked.
+
+* Julia is not started with an environment whose files are damaged: it did not respond for
+  a minute, also in `install_julia_env(force = TRUE)`. Without an environment, Julia starts
+  with an empty temporary one, as JuliaConnectoR otherwise adds Tables.jl to the general Julia
+  environment of the user.
+
+* The tests install the extras in the environment variable `SDBUILDR_JULIA_EXTRAS`, next to
+  `SDBUILDR_INSTALL_JULIA_ENV`.
+
 ## Importing from deSolve
 
 * `import_desolve()` can read the scripts of `export_model(format = "deSolve")`. It
@@ -247,6 +296,17 @@ For version 2.2.3 and before, see NEWS.md.
   1.2 to 1.5 s.
 
 ## Bug fixes
+
+* The legend of a plotly plot could cut off the last letters of its names. The first plot
+  on a page is drawn before its web font has loaded, and plotly.js then keeps the widths
+  it measured with another font (129 instead of 137 pixels for "Equilibrium, not stable").
+  The plot is now drawn again once the font has loaded (`.redraw_with_webfont`), with
+  `, serif` added to the font family, as plotly.js keeps the widths per family.
+
+* If a simulation failed in Julia 1.12, Julia could print "Detected access to binding
+  `SDModel.sdbuildR_ode!` in a world prior to its definition world". JuliaConnectoR caused
+  this by printing the stacktrace, which names the function of the model.
+  SystemDynamicsBuildR.jl v0.6.0 passes on only the message of the error.
 
 * `export_plot()` of a diagram with a web font, which is the default, cut off 15 pixels
   on the right, because of a scrollbar in the browser that makes the image.

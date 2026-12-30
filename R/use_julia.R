@@ -13,6 +13,8 @@
 #'
 #' Note that this may take 10-25 minutes the first time as Julia downloads and compiles packages.
 #'
+#' The new environment is built and tried out before it replaces the one you have. So if the installation fails or you stop it, you keep what you had.
+#'
 #' @section One environment per Julia version:
 #' Julia compiles packages for one specific Julia version, so sdbuildR keeps a
 #' separate environment for each Julia minor version (e.g. one for 1.12 and one for
@@ -29,6 +31,7 @@
 #' @param remove If `TRUE`, remove all Julia environments of sdbuildR by deleting their folder (containing Project.toml and Manifest.toml). All other Julia packages and environments remain untouched. The packages themselves stay in your Julia depot, so reinstalling is quick; run `Pkg.gc()` in Julia if you want to reclaim that disk space.
 #' @param force If `TRUE`, rebuild the environment from scratch even when it is already up to date. By default an environment that is already installed, built from the same dependencies, and resolved by a compatible version of Julia is left alone, since rebuilding re-resolves every package and forces Julia to precompile them all again. Defaults to `FALSE`.
 #' @param quiet If `TRUE`, suppress informational messages such as progress and status updates. Warnings and errors are always shown. Defaults to `FALSE`.
+#' @param extras Names of optional parts to install, which some functions need. Available: `"bifurcations"`. Extras you installed before are kept, also when the environment is updated. To remove an extra, run `install_julia_env(remove = TRUE)` and install again with the extras you want to keep. Defaults to `NULL`, no new extras.
 #'
 #' @returns Invisibly returns `NULL` after instantiating the Julia environment.
 #' @export
@@ -39,13 +42,23 @@
 #' \dontrun{
 #' install_julia_env()
 #'
+#' # Also install what is needed to find bifurcations
+#' install_julia_env(extras = "bifurcations")
+#'
 #' # Remove Julia environment
 #' install_julia_env(remove = TRUE)
 #' }
-install_julia_env <- function(remove = FALSE, force = FALSE, quiet = FALSE) {
-  # Track whether setup ran to completion. If an error or a user interrupt
-  # (likely during the 10-25 min install) stops us partway, the Manifest.toml
-  # may have been deleted without being rebuilt, leaving a broken environment.
+install_julia_env <- function(remove = FALSE, force = FALSE, quiet = FALSE, extras = NULL) {
+  extras <- check_julia_extras(extras)
+  if (remove && length(extras) > 0) {
+    cli::cli_abort(c(
+      "x" = "{.code remove = TRUE} removes the whole Julia environment, not only {.val {extras}}.",
+      ">" = "To remove an extra, run {.code install_julia_env(remove = TRUE)}, and install again with the extras you want to keep."
+    ))
+  }
+
+  # Track whether setup ran to completion, so that an error or a user interrupt
+  # (likely during the 10-25 min install) can be reported.
   setup_complete <- FALSE
 
   on.exit(
@@ -112,104 +125,383 @@ install_julia_env <- function(remove = FALSE, force = FALSE, quiet = FALSE) {
     is_julia_version_ok()
     env_dir <- julia_env_dir()
 
+    # Extras that were installed before are kept. Read them before anything changes.
+    kept <- saved_julia_extras()
+    wanted <- union(kept, extras)
+
     # Nothing to do if the environment is already installed, was built from the
     # dependency list this version of sdbuildR ships, was resolved by a compatible
     # Julia, and holds a current {jl_pkg_name}. Rebuilding anyway re-clones from GitHub
     # and re-resolves against the live registry, which can pull newer package versions
     # and make Julia precompile the whole tree again.
-    if (!force && isTRUE(is_julia_env_setup(force = TRUE, error = FALSE))) {
-      setup_complete <- TRUE
-
-      # is_julia_env_setup() deliberately passes when the provenance marker is missing,
-      # so an environment can be current without one (e.g. built by an older version).
-      # Write it here, so that install_julia_env() always leaves a marker behind
-      # whether it rebuilt or not.
-      if (!file.exists(julia_env_marker_file())) {
-        write_julia_env_marker()
+    up_to_date <- !force && isTRUE(is_julia_env_setup(force = TRUE, error = FALSE))
+    if (!up_to_date) {
+      # With the extras at once if possible, as an extra may need other versions of the
+      # standard packages, and Julia would then compile those twice
+      together <- length(wanted) > 0 && tryCatch(
+        {
+          build_julia_env(env_dir, extras = wanted, wanted = wanted)
+          TRUE
+        },
+        # Without internet, trying again makes no sense
+        error = function(e) if (has_internet()) FALSE else stop(e)
+      )
+      if (!together) {
+        build_julia_env(env_dir, wanted = kept)
       }
-
       if (!quiet) {
-        cli::cli_inform(c(
-          "v" = "Julia environment is already up to date.",
-          ">" = "Run {.code install_julia_env(force = TRUE)} to rebuild it from scratch."
-        ))
+        cli::cli_inform(c("v" = "Julia environment installed."))
       }
-
-      remove_unused_julia_envs(keep = env_dir, quiet = quiet)
-
-      return(invisible())
     }
 
-    # First stop Julia for a clean installation
-    stop_julia_session()
-
-    # For a clean installation, remove the environment for this Julia version, so
-    # nothing is left behind. Environments for other Julia versions are only removed
-    # once this one is built and verified (see below).
-    if (dir.exists(env_dir)) {
-      unlink(env_dir, recursive = TRUE, force = TRUE)
+    # Otherwise one by one, after the rest: if an extra cannot be installed, everything
+    # else still works
+    failed <- character()
+    missing <- wanted[!julia_extra_installed(wanted)]
+    for (extra in missing) {
+      if (!quiet) {
+        cli::cli_inform(c("i" = "Installing the extra {.val {extra}}. This can take a few minutes."))
+      }
+      problem <- tryCatch(
+        {
+          build_julia_env(env_dir, extras = extra, wanted = union(saved_julia_extras(), extra), new = FALSE)
+          NULL
+        },
+        error = function(e) conditionMessage(e)
+      )
+      if (!is.null(problem)) {
+        failed[[extra]] <- problem
+      } else if (!quiet) {
+        cli::cli_inform(c("v" = "Installed the extra {.val {extra}}."))
+      }
     }
 
-    # Ensure the environment directory exists and holds a fresh copy of the
-    # shipped Project.toml
-    env_dir <- prepare_julia_env_dir(env_dir)
-
-    # Tell setup.jl which environment directory to activate
-    julia_eval(sprintf('sdbuildR_env_path = "%s"', jl_path(env_dir)))
-
-    # Run the setup script. This is the only step that needs the internet: setup.jl
-    # installs {jl_pkg_name}.jl from GitHub and resolves the rest from the Julia
-    # registry. Without this, a dropped connection surfaces as a raw Julia stacktrace.
-    setup_script <- system.file("setup.jl", package = "sdbuildR")
-    jl_pkg <- P[["jl_pkg_name"]]
-
-    tryCatch(
-      julia_eval(paste0('include("', jl_path(setup_script), '")')),
-      error = function(e) {
-        cause <- if (has_internet()) {
-          "GitHub or the Julia package registry may be unreachable, or the download may have been interrupted."
-        } else {
-          "You appear to be offline."
-        }
-
-        cli::cli_abort(
-          c(
-            "x" = "Could not install the Julia environment for {.pkg sdbuildR}.",
-            "i" = "Installing downloads {jl_pkg}.jl from GitHub and its dependencies from the Julia registry. {cause}",
-            ">" = "Run {.fn install_julia_env} again once the connection is restored.",
-            "i" = "Original error: {conditionMessage(e)}"
-          ),
-          call = NULL
-        )
-      }
-    )
-
-    # Verify without erroring: is_julia_env_setup()'s own message tells the user to run
-    # install_julia_env(), which is unhelpful advice from inside install_julia_env().
-    status <- is_julia_env_setup(force = TRUE, error = FALSE)
-
-    if (isTRUE(status)) {
-      # Record provenance (sdbuildR version + Project.toml hash) so a future
-      # version with changed dependencies can detect a stale environment
-      write_julia_env_marker()
-      if (!quiet) {
-        cli::cli_inform(c(
-          "v" = "Julia environment installed.",
-          ">" = "Run {.fn use_julia} to start a Julia session and activate the environment."
-        ))
-      }
-
-      remove_unused_julia_envs(keep = env_dir, quiet = quiet)
-    } else {
-      cli::cli_inform(c(
-        "x" = "The Julia environment was set up but does not look complete.",
-        ">" = "Run {.code install_julia_env(force = TRUE)} to rebuild it from scratch."
-      ))
+    # is_julia_env_setup() deliberately passes when the provenance marker is missing,
+    # so an environment can be current without one (e.g. built by an older version).
+    # Write it here, so that install_julia_env() always leaves a marker behind
+    # whether it rebuilt or not. It also saves the extras to keep.
+    saved <- union(kept, setdiff(extras, names(failed)))
+    if (!file.exists(julia_env_marker_file()) || !setequal(saved, saved_julia_extras(env_dir))) {
+      write_julia_env_marker(extras = saved)
     }
 
     setup_complete <- TRUE
+    remove_unused_julia_envs(keep = env_dir, quiet = quiet)
+
+    if (length(failed) > 0) {
+      # An error if the user asked for this extra now, a warning if it was only kept
+      report <- if (any(names(failed) %in% extras)) cli::cli_abort else cli::cli_warn
+      report(c(
+        "x" = "Could not install the extra{?s} {.val {names(failed)}}.",
+        "i" = "The rest of the Julia environment works, so you can simulate.",
+        ">" = "Run {.code {julia_extras_code(names(failed))}} to try again.",
+        "i" = "Original error: {failed[[1]]}"
+      ), call = NULL)
+    }
+
+    if (!quiet && up_to_date && length(missing) == 0) {
+      cli::cli_inform(c(
+        "v" = "Julia environment is already up to date.",
+        ">" = "Run {.code install_julia_env(force = TRUE)} to rebuild it from scratch."
+      ))
+    } else if (!quiet) {
+      cli::cli_inform(c(">" = "Run {.fn use_julia} to start a Julia session and activate the environment."))
+    }
   }
 
+  invisible()
+}
+
+
+#' Build a Julia environment, and only then put it in place
+#'
+#' The environment is made in a folder next to it and tried out in a new Julia session.
+#' Only if that works do its files replace the ones in `env_dir`. An environment is no
+#' more than these small files: the packages themselves are in Julia's own folder. So
+#' whatever goes wrong, or when the user stops the installation, the environment that
+#' was there still works.
+#'
+#' @param env_dir Folder of the environment.
+#' @param extras Names of the extras to install.
+#' @param wanted Extras to save in the marker file.
+#' @param new If `TRUE`, make a new environment. If `FALSE`, add the extras to the one in
+#'   `env_dir`.
+#'
+#' @returns `NULL`, invisibly. An error if it did not work.
+#' @noRd
+build_julia_env <- function(env_dir, extras = character(), wanted = character(), new = TRUE) {
+  # Always the same folder, as Julia keeps separate compiled files for each project
+  # folder. It may be left over from an R session that was closed halfway.
+  new_dir <- paste0(env_dir, "-new")
+  unlink(new_dir, recursive = TRUE, force = TRUE)
+  on.exit(unlink(new_dir, recursive = TRUE, force = TRUE), add = TRUE)
+
+  # Not with the environment there is now, which may be the reason to install. As
+  # `new_dir` is still empty, this is a temporary one
+  opts <- jl_startup_opts(new_dir)
+  stop_julia_session()
+  jl_pkg <- P[["jl_pkg_name"]]
+  # Which versions are allowed is in the Project.toml of {jl_pkg_name}
+  extra_pkgs <- paste0('"', unlist(julia_extras()[extras]), '"', recycle0 = TRUE, collapse = ", ")
+
+  if (new) {
+    prepare_julia_env_dir(new_dir)
+
+    # Tell setup.jl which environment directory to activate, and the extras to install
+    julia_eval(sprintf('sdbuildR_env_path = "%s"', jl_path(new_dir)), opts = opts)
+    julia_eval(sprintf("sdbuildR_extras = String[%s]", extra_pkgs), opts = opts)
+    code <- paste0('include("', jl_path(system.file("setup.jl", package = "sdbuildR")), '")')
+  } else {
+    dir.create(new_dir, recursive = TRUE)
+    file.copy(file.path(env_dir, c("Project.toml", "Manifest.toml")), new_dir)
+    code <- sprintf(
+      'using Pkg; Pkg.activate("%s"); Pkg.add([%s]); Pkg.precompile()',
+      jl_path(new_dir), extra_pkgs
+    )
+  }
+
+  # This is the only step that needs the internet: {jl_pkg_name}.jl comes from GitHub and
+  # the rest from the Julia registry. Without this, a dropped connection surfaces as a
+  # raw Julia stacktrace.
+  tryCatch(
+    julia_eval(code, opts = opts),
+    error = function(e) {
+      cause <- if (has_internet()) {
+        "GitHub or the Julia package registry may be unreachable, or the download may have been interrupted."
+      } else {
+        "You appear to be offline."
+      }
+
+      cli::cli_abort(
+        c(
+          "x" = "Could not install the Julia environment for {.pkg sdbuildR}.",
+          "i" = "Installing downloads {jl_pkg}.jl from GitHub and its dependencies from the Julia registry. {cause}",
+          ">" = "Run {.fn install_julia_env} again once the connection is restored.",
+          "i" = "Original error: {conditionMessage(e)}"
+        ),
+        call = NULL
+      )
+    }
+  )
+
+  # Try it in a new session, as use_julia() will start it
+  stop_julia_session()
+  try_julia_env(new_dir, extras)
+  stop_julia_session()
+
+  replace_julia_env(new_dir, env_dir, wanted)
+}
+
+
+#' Check that Julia can load an environment, with extras
+#'
+#' @inheritParams build_julia_env
+#' @returns `NULL`, invisibly. An error if it cannot be loaded.
+#' @noRd
+try_julia_env <- function(env_dir, extras = character()) {
+  opts <- jl_startup_opts(env_dir)
+  tryCatch(
+    {
+      load_julia_env(env_dir, opts = opts)
+      for (extra in extras) load_julia_extra(extra, opts = opts)
+    },
+    error = function(e) {
+      cli::cli_abort(c(
+        "x" = "The new Julia environment was installed, but Julia cannot load it.",
+        "i" = "Original error: {conditionMessage(e)}"
+      ), call = NULL)
+    }
+  )
+  invisible()
+}
+
+
+#' Put the files of a new environment in place
+#'
+#' All files are first copied next to the old ones, e.g. to notice a full disk, and then
+#' renamed, which takes no time.
+#'
+#' @param new_dir Folder of the new environment.
+#' @inheritParams build_julia_env
+#' @returns `NULL`, invisibly.
+#' @noRd
+replace_julia_env <- function(new_dir, env_dir, wanted = character()) {
+  write_julia_env_marker(extras = wanted, marker = file.path(new_dir, "env_meta.dcf"))
+
+  files <- c("Project.toml", "Manifest.toml", "env_meta.dcf")
+  dir.create(env_dir, recursive = TRUE, showWarnings = FALSE)
+  copies <- file.path(env_dir, paste0(files, ".new"))
+  on.exit(unlink(copies), add = TRUE)
+
+  ok <- all(file.copy(file.path(new_dir, files), copies, overwrite = TRUE))
+  if (ok) {
+    ok <- suspendInterrupts(all(file.rename(copies, file.path(env_dir, files))))
+  }
+  if (!ok) {
+    cli::cli_abort(c(
+      "x" = "Could not write the Julia environment to {.file {env_dir}}.",
+      "i" = "Check that the disk is not full, and that no other program uses this folder."
+    ), call = NULL)
+  }
+  invisible()
+}
+
+
+#' Optional parts of the Julia environment
+#'
+#' Heavy Julia packages that only some functions need. The code that uses them is in a
+#' package extension of {jl_pkg_name}, in ext/. Julia loads an extension once the
+#' packages listed here are loaded. The versions that are allowed are in the
+#' Project.toml of {jl_pkg_name}, so another version comes with a new release of it,
+#' and that makes sdbuildR rebuild the environment.
+#'
+#' To add an extra: add it here, and to the documentation of install_julia_env().
+#'
+#' @returns List with the Julia packages of each extra. The name of an extra is also the
+#'   name of the function in {jl_pkg_name} that the extension adds a method to.
+#' @noRd
+julia_extras <- function() {
+  list(
+    # REPL comes with Julia. BifurcationsExt.jl explains why it is needed
+    bifurcations = c("BifurcationKit", "REPL")
+  )
+}
+
+
+#' Check names of extras
+#'
+#' @param extras `NULL` or a character vector.
+#' @returns Character vector without duplicates.
+#' @noRd
+check_julia_extras <- function(extras) {
+  available <- names(julia_extras())
+  if (is.null(extras)) {
+    return(character())
+  }
+  if (!is.character(extras) || anyNA(extras)) {
+    cli::cli_abort(c(
+      "x" = "{.arg extras} must contain names of extras, not {.obj_type_friendly {extras}}.",
+      "i" = "Available: {.val {available}}."
+    ))
+  }
+  unknown <- setdiff(extras, available)
+  if (length(unknown) > 0) {
+    cli::cli_abort(c(
+      "x" = "Unknown extra{?s}: {.val {unknown}}.",
+      "i" = "Available: {.val {available}}."
+    ))
+  }
+  unique(extras)
+}
+
+
+#' Extras that the user installed before
+#'
+#' From the marker files of the environments for all Julia versions, so that they are
+#' kept when switching to another version. Names that this version of sdbuildR does not
+#' know are ignored.
+#'
+#' @param env_dirs Folders of environments.
+#' @returns Character vector.
+#' @noRd
+saved_julia_extras <- function(env_dirs = union(julia_env_dir(), list.dirs(julia_env_root(), recursive = FALSE))) {
+  saved <- lapply(file.path(env_dirs, "env_meta.dcf"), function(marker) {
+    if (!file.exists(marker)) {
+      return(character())
+    }
+    tryCatch(
+      strsplit(read.dcf(marker, fields = "extras")[1, 1], ",\\s*")[[1]],
+      error = function(e) character()
+    )
+  })
+  intersect(names(julia_extras()), unlist(saved))
+}
+
+
+#' Are the Julia packages of these extras in the environment?
+#'
+#' @param extras Character vector.
+#' @returns Logical vector.
+#' @noRd
+julia_extra_installed <- function(extras) {
+  manifest_file <- file.path(julia_env_dir(), "Manifest.toml")
+  vapply(extras, function(extra) {
+    all(vapply(
+      julia_extras()[[extra]],
+      function(pkg) check_manifest_for_pkg(manifest_file, pkg)$installed,
+      logical(1)
+    ))
+  }, logical(1), USE.NAMES = FALSE)
+}
+
+
+#' Code to install extras, for messages
+#'
+#' @param extras Character vector.
+#' @returns String.
+#' @noRd
+julia_extras_code <- function(extras) {
+  sprintf("install_julia_env(extras = %s)", paste(deparse(extras), collapse = ""))
+}
+
+
+#' Load an extra in the Julia session
+#'
+#' @param extra Name of an extra.
+#' @inheritParams julia_eval
+#' @returns `NULL`, invisibly. An error if it cannot be loaded.
+#' @noRd
+load_julia_extra <- function(extra, opts = jl_startup_opts()) {
+  # If an extension cannot be loaded, Julia only prints a message, so check for its method
+  loaded <- sprintf(
+    "string(isdefined(%1$s, :%2$s) && !isempty(methods(%1$s.%2$s)))",
+    P[["jl_pkg_name"]], extra
+  )
+  if (identical(as.character(julia_eval(loaded, opts = opts)), "true")) {
+    return(invisible())
+  }
+  # import and not using, so that their names do not end up in the session
+  julia_eval(paste("import", paste(julia_extras()[[extra]], collapse = ", ")), opts = opts)
+  if (!identical(as.character(julia_eval(loaded, opts = opts)), "true")) {
+    stop("Julia could not load the part of ", P[["jl_pkg_name"]], ".jl for ", extra, ".", call. = FALSE)
+  }
+  invisible()
+}
+
+
+#' Start Julia with an extra
+#'
+#' To be called by every function that needs an extra. Offers to install the extra in an
+#' interactive session, and stops with instructions otherwise.
+#'
+#' @param extra Name of an extra.
+#' @param quiet Passed on to start_julia().
+#' @returns `NULL`, invisibly.
+#' @noRd
+use_julia_extra <- function(extra, quiet = FALSE) {
+  # Also offers to install the environment, if there is none
+  start_julia(quiet = quiet)
+
+  if (!julia_extra_installed(extra)) {
+    if (!offer_julia_extra(extra, quiet = quiet)) {
+      cli::cli_abort(c(
+        "x" = "This needs the extra {.val {extra}}, which is not installed.",
+        ">" = "Run {.code {julia_extras_code(extra)}}."
+      ), call = NULL)
+    }
+    start_julia(quiet = quiet)
+  }
+
+  tryCatch(
+    load_julia_extra(extra),
+    error = function(e) {
+      cli::cli_abort(c(
+        "x" = "Could not load the extra {.val {extra}}.",
+        ">" = "Run {.code install_julia_env(force = TRUE)} to rebuild the Julia environment.",
+        "i" = "Original error: {conditionMessage(e)}"
+      ), call = NULL)
+    }
+  )
   invisible()
 }
 
@@ -710,6 +1002,28 @@ offer_julia_env_install <- function(quiet = FALSE) {
 }
 
 
+#' Offer to install an extra
+#'
+#' @param extra Name of an extra.
+#' @inheritParams offer_julia_env_install
+#' @returns `TRUE` if the extra was installed, `FALSE` otherwise.
+#' @noRd
+offer_julia_extra <- function(extra, quiet = FALSE) {
+  if (!rlang::is_interactive()) {
+    return(FALSE)
+  }
+  cli::cli_inform(c(
+    "!" = "This needs the extra {.val {extra}}, which is not installed yet.",
+    "i" = "Installing it takes a few minutes and needs an internet connection."
+  ))
+  if (!isTRUE(ask_yes_no("Install it now?"))) {
+    return(FALSE)
+  }
+  install_julia_env(extras = extra, quiet = quiet)
+  TRUE
+}
+
+
 #' Ask a yes/no question
 #'
 #' A wrapper, so tests can answer it.
@@ -826,16 +1140,18 @@ project_toml_hash <- function() {
 #' Record provenance of the installed Julia environment
 #'
 #' Writes a marker file recording the sdbuildR version and the hash of the
-#' Project.toml the environment was built from.
+#' Project.toml the environment was built from, and the extras to keep.
+#'
+#' @param extras Character vector.
+#' @param marker Path of the marker file.
 #'
 #' @returns NULL, invisibly.
 #' @noRd
-write_julia_env_marker <- function() {
-  marker <- julia_env_marker_file()
+write_julia_env_marker <- function(extras = character(), marker = julia_env_marker_file()) {
   meta <- matrix(
-    c(as.character(utils::packageVersion("sdbuildR")), project_toml_hash()),
+    c(as.character(utils::packageVersion("sdbuildR")), project_toml_hash(), paste(extras, collapse = ", ")),
     nrow = 1,
-    dimnames = list(NULL, c("sdbuildR_version", "project_toml_md5"))
+    dimnames = list(NULL, c("sdbuildR_version", "project_toml_md5", "extras"))
   )
   tryCatch(write.dcf(meta, marker), error = function(e) invisible())
   invisible()
@@ -884,6 +1200,20 @@ is_julia_project_current <- function() {
 }
 
 
+#' Are the files of an environment complete?
+#'
+#' Only looks at the files, so that Julia is not started with files it cannot read.
+#'
+#' @param env_dir Folder of the environment.
+#' @returns Logical.
+#' @noRd
+is_julia_env_complete <- function(env_dir = julia_env_dir()) {
+  files <- file.path(env_dir, c("Project.toml", "Manifest.toml"))
+  all(file.exists(files)) && !is.null(find_manifest_julia_version(files[[2]])) &&
+    length(julia_env_missing_deps(env_dir)) == 0
+}
+
+
 #' Dependencies the shipped Project.toml declares that the environment is missing
 #'
 #' The other checks in is_julia_env_setup() look only at whether files exist and at
@@ -895,12 +1225,14 @@ is_julia_project_current <- function() {
 #' Comparing the shipped Project.toml's `[deps]` against the environment's
 #' Manifest.toml catches it up front, and is a pure file comparison - no Julia needed.
 #'
+#' @param env_dir Folder of the environment.
+#'
 #' @returns Character vector of missing dependency names; empty if the environment is
 #'   complete or either file cannot be read.
 #' @noRd
-julia_env_missing_deps <- function() {
+julia_env_missing_deps <- function(env_dir = julia_env_dir()) {
   project_file <- system.file("Project.toml", package = "sdbuildR")
-  manifest_file <- file.path(julia_env_dir(), "Manifest.toml")
+  manifest_file <- file.path(env_dir, "Manifest.toml")
 
   if (!nzchar(project_file) || !file.exists(project_file) || !file.exists(manifest_file)) {
     return(character())
@@ -1340,9 +1672,11 @@ jl_path <- function(path) {
 #' Options the user set themselves in `JULIACONNECTOR_JULIAOPTS` are preserved, and a
 #' flag they specified is never overridden.
 #'
+#' @param env_dir Folder of the environment to activate, by default julia_env_dir().
+#'
 #' @returns Character string of Julia command-line options.
 #' @noRd
-jl_startup_opts <- function() {
+jl_startup_opts <- function(env_dir = NULL) {
   user_flags <- strsplit(trimws(Sys.getenv("JULIACONNECTOR_JULIAOPTS")), "\\s+")[[1]]
   user_flags <- user_flags[nzchar(user_flags)]
 
@@ -1354,18 +1688,24 @@ jl_startup_opts <- function() {
 
   opts <- character()
 
-  # Only activate the environment when it actually exists. Pointing Julia at a missing
-  # directory is worse than not activating at all: JuliaConnectoR's main.jl runs
-  # `import Tables` at start-up, and if that cannot resolve, Julia installs Tables into
-  # the active project - recreating the very directory install_julia_env(remove = TRUE)
-  # has just deleted, and making a second removal report that it removed an environment.
-  # It resolves silently on machines that happen to have Tables in the default shared
-  # environment, which is why this only shows up on clean ones such as CI.
-  migrate_legacy_julia_env()
-  env_installed <- file.exists(file.path(julia_env_dir(), "Manifest.toml"))
+  # Only activate the environment when its files are complete. Otherwise, use an empty
+  # temporary one:
+  # * Julia cannot start with a damaged Manifest.toml: JuliaConnectoR waits for a minute
+  #   and gives up, so that the environment could not be repaired either.
+  # * If Julia cannot find Tables, JuliaConnectoR installs it in the active project. In a
+  #   folder that install_julia_env(remove = TRUE) just deleted, that would make a new
+  #   environment, and without a project, it would change the user's own environment.
+  if (is.null(env_dir)) {
+    migrate_legacy_julia_env()
+    env_dir <- julia_env_dir()
+  }
+  if (!is_julia_env_complete(env_dir)) {
+    env_dir <- file.path(tempdir(), "sdbuildR-julia-start")
+    dir.create(env_dir, showWarnings = FALSE)
+  }
 
-  if (!has_opt("--project") && env_installed) {
-    opts <- c(opts, paste0("--project=", quote_if_needed(jl_path(julia_env_dir()))))
+  if (!has_opt("--project")) {
+    opts <- c(opts, paste0("--project=", quote_if_needed(jl_path(env_dir))))
   }
 
   if (!has_opt("--startup-file")) {
@@ -1388,35 +1728,13 @@ run_init_julia_env <- function(quiet = FALSE) {
     cli::cli_inform(c("i" = "Loading Julia packages..."))
   }
 
-  # Julia is normally started with --project already pointing here (see
-  # jl_startup_opts()), so activating again would be wasted work. It is only needed when
-  # something else started Julia first - e.g. the user called JuliaConnectoR::juliaEval()
-  # before use_julia(). Ask Julia to compare the paths, so path separators and
-  # normalisation are handled on that side.
-  needs_activate <- julia_eval(sprintf(
-    'string(normpath(something(Base.active_project(), "")) != normpath(joinpath("%s", "Project.toml")))',
-    jl_path(env_path)
-  ))
-
-  if (!identical(as.character(needs_activate), "false")) {
-    julia_eval(sprintf(
-      'using Pkg; Pkg.activate("%s"; io=devnull)',
-      jl_path(env_path)
-    ))
-  }
-
-  # No precompilation check here because the environment was already built and precompiled by install_julia_env(), and precompilation is only needed when a package is added or updated. Precompilation will automatically be triggered if needed, and it is also slow, so we avoid it here.
-
-  # Source the init.jl script. A failure here almost always means the environment is
-  # stale rather than broken code: a Manifest.toml built by an older sdbuildR does not
-  # contain the packages the current init.jl loads. The provenance marker normally
-  # catches that, but is_julia_env_marker_current() deliberately passes when the marker
-  # is missing, so a stale environment can reach this point.
-  init_file <- system.file("init.jl", package = "sdbuildR")
-  julia_cmd <- paste0('include("', jl_path(init_file), '")')
-
   tryCatch(
-    julia_eval(julia_cmd),
+    load_julia_env(env_path),
+    # A failure here almost always means the environment is stale rather than broken
+    # code: a Manifest.toml built by an older sdbuildR does not contain the packages the
+    # current init.jl loads. The provenance marker normally catches that, but
+    # is_julia_env_marker_current() deliberately passes when the marker is missing, so a
+    # stale environment can reach this point.
     error = function(e) {
       cli::cli_abort(
         c(
@@ -1430,5 +1748,36 @@ run_init_julia_env <- function(quiet = FALSE) {
     }
   )
 
+  invisible(NULL)
+}
+
+
+#' Activate an environment and run init.jl
+#'
+#' @param env_path Folder of the environment.
+#' @inheritParams julia_eval
+#' @returns NULL, invisibly.
+#' @noRd
+load_julia_env <- function(env_path, opts = jl_startup_opts()) {
+  # Julia is normally started with --project already pointing here (see
+  # jl_startup_opts()), so activating again would be wasted work. It is only needed when
+  # something else started Julia first - e.g. the user called JuliaConnectoR::juliaEval()
+  # before use_julia(). Ask Julia to compare the paths, so path separators and
+  # normalisation are handled on that side.
+  needs_activate <- julia_eval(sprintf(
+    'string(normpath(something(Base.active_project(), "")) != normpath(joinpath("%s", "Project.toml")))',
+    jl_path(env_path)
+  ), opts = opts)
+
+  if (!identical(as.character(needs_activate), "false")) {
+    julia_eval(sprintf(
+      'using Pkg; Pkg.activate("%s"; io=devnull)',
+      jl_path(env_path)
+    ), opts = opts)
+  }
+
+  # No precompilation check here because the environment was already built and precompiled by install_julia_env(), and precompilation is only needed when a package is added or updated. Precompilation will automatically be triggered if needed, and it is also slow, so we avoid it here.
+
+  julia_eval(paste0('include("', jl_path(system.file("init.jl", package = "sdbuildR")), '")'), opts = opts)
   invisible(NULL)
 }

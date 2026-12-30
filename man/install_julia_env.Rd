@@ -4,7 +4,7 @@
 \alias{install_julia_env}
 \title{Install, update, or remove Julia environment}
 \usage{
-install_julia_env(remove = FALSE, force = FALSE, quiet = FALSE)
+install_julia_env(remove = FALSE, force = FALSE, quiet = FALSE, extras = NULL)
 }
 \arguments{
 \item{remove}{If \code{TRUE}, remove all Julia environments of sdbuildR by deleting their folder (containing Project.toml and Manifest.toml). All other Julia packages and environments remain untouched. The packages themselves stay in your Julia depot, so reinstalling is quick; run \code{Pkg.gc()} in Julia if you want to reclaim that disk space.}
@@ -12,6 +12,8 @@ install_julia_env(remove = FALSE, force = FALSE, quiet = FALSE)
 \item{force}{If \code{TRUE}, rebuild the environment from scratch even when it is already up to date. By default an environment that is already installed, built from the same dependencies, and resolved by a compatible version of Julia is left alone, since rebuilding re-resolves every package and forces Julia to precompile them all again. Defaults to \code{FALSE}.}
 
 \item{quiet}{If \code{TRUE}, suppress informational messages such as progress and status updates. Warnings and errors are always shown. Defaults to \code{FALSE}.}
+
+\item{extras}{Names of optional parts to install, which some functions need. Available: \code{"bifurcations"}. Extras you installed before are kept, also when the environment is updated. To remove an extra, run \code{install_julia_env(remove = TRUE)} and install again with the extras you want to keep. Defaults to \code{NULL}, no new extras.}
 }
 \value{
 Invisibly returns \code{NULL} after instantiating the Julia environment.
@@ -32,6 +34,8 @@ Instantiate the Julia environment for sdbuildR to run stock-and-flow models usin
 }
 
 Note that this may take 10-25 minutes the first time as Julia downloads and compiles packages.
+
+The new environment is built and tried out before it replaces the one you have. So if the installation fails or you stop it, you keep what you had.
 }
 \section{One environment per Julia version}{
 
@@ -51,6 +55,9 @@ it before running \code{install_julia_env()}.
 \examples{
 \dontrun{
 install_julia_env()
+
+# Also install what is needed to find bifurcations
+install_julia_env(extras = "bifurcations")
 
 # Remove Julia environment
 install_julia_env(remove = TRUE)

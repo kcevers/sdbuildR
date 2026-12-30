@@ -216,8 +216,30 @@ test_that("jl_startup_opts() does not point Julia at a missing environment", {
       julia_env_dir = function() file.path(tempdir(), "no-such-env")
     )
     opts <- jl_startup_opts()
-    expect_false(grepl("--project=", opts, fixed = TRUE))
+    expect_no_match(opts, "no-such-env", fixed = TRUE)
+    # Nor at the user's own environment, in which JuliaConnectoR would install Tables
+    expect_match(opts, "--project=[^ ]*sdbuildR-julia-start")
     expect_match(opts, "--startup-file=no", fixed = TRUE)
+  })
+})
+
+test_that("jl_startup_opts() does not point Julia at a damaged environment", {
+  # Julia cannot start with it, and JuliaConnectoR would wait for a minute
+  env <- withr::local_tempdir("damaged-env-")
+  local_mocked_bindings(julia_env_dir = function() env)
+  manifest <- file.path(env, "Manifest.toml")
+  file.copy(system.file("Project.toml", package = "sdbuildR"), env)
+  complete <- c('julia_version = "1.12.7"', "[[deps.SystemDynamicsBuildR]]", "[[deps.Tables]]")
+  withr::with_envvar(c(JULIACONNECTOR_JULIAOPTS = ""), {
+    writeLines(complete, manifest)
+    expect_match(jl_startup_opts(), "damaged-env-")
+    for (damaged in list("not toml [[", character(), complete[-1], complete[-3])) {
+      writeLines(damaged, manifest)
+      expect_no_match(jl_startup_opts(), "damaged-env-")
+    }
+    writeLines(complete, manifest)
+    unlink(file.path(env, "Project.toml"))
+    expect_no_match(jl_startup_opts(), "damaged-env-")
   })
 })
 

@@ -69,6 +69,21 @@ Note that this may take 10-25 minutes the first time as Julia downloads and comp
 
 Julia compiles packages for one Julia version at a time, so this setup is needed again when you update Julia to a new minor version (e.g. from 1.12 to 1.13). `use_julia()` then offers to do it for you. See [Switching Julia versions](#switching-julia-versions) below.
 
+### Optional: extras
+
+Some functions need large Julia packages that most users don't need. These are not installed by default. Finding bifurcations is one of them:
+
+```{r, eval=FALSE}
+install_julia_env(extras = "bifurcations")
+```
+
+You don't have to do this beforehand: a function that needs an extra asks whether to install it. Extras are kept when the environment is updated, also for a new Julia version. To remove an extra, remove the environment and install it again with the extras you want to keep:
+
+```{r, eval=FALSE}
+install_julia_env(remove = TRUE)
+install_julia_env()
+```
+
 ## Step 4: Verify Julia environment setup
 
 Start a Julia session and activate the Julia environment for sdbuildR: 

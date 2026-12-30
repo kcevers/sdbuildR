@@ -45,6 +45,13 @@
   its appendix. `symbols` sets the symbol of each variable, e.g.
   `symbols = c(energy = "E")`.
 
+* `equilibria()` finds the states in which a model no longer changes, and whether they
+  are stable. `phase_plane()` shows how a model with two stocks moves.
+
+* `bifurcations()` finds the values of one or two constants at which equilibria appear,
+  disappear or change stability. It uses the Julia package BifurcationKit.jl, which you
+  install once with `install_julia_env(extras = "bifurcations")`.
+
 * `feedback_loops()` lists the feedback loops of a model, such as
   `infected -> new_infections -> infected`. `name` keeps only the loops through
   certain variables.
@@ -109,10 +116,18 @@
 * The Julia environment has changed and is smaller: 115 packages instead of 165.
   Run `install_julia_env()` once after updating sdbuildR.
 
+* If `install_julia_env()` fails or is stopped, the Julia environment you had keeps
+  working.
+
+* `install_julia_env()` can now repair a damaged environment. Before, Julia did not
+  start, and `use_julia()` failed after a minute.
+
 * After you update Julia, `use_julia()` now offers to set up an environment for the
   new version. Before, it kept using the environment of the old version.
 
 ## Bug fixes
+
+* The last letters of the legend of a plot are no longer cut off.
 
 * With `only_stocks = FALSE`, flows and auxiliaries with random numbers were saved
   with other random values than the simulation had used.

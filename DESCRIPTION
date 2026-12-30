@@ -34,6 +34,7 @@ Imports:
     igraph (>= 2.2.0),
     jsonlite,
     JuliaConnectoR,
+    nleqslv,
     plotly,
     progressr,
     rlang,

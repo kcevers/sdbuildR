@@ -15,7 +15,9 @@
         # Check existence Manifest.toml file
         manifest_file <- file.path(julia_env_dir(), "Manifest.toml")
         if (!file.exists(manifest_file)) {
-          install_julia_env()
+          # With the extras to test, e.g. "bifurcations"
+          extras <- strsplit(Sys.getenv("SDBUILDR_JULIA_EXTRAS"), ",\\s*")[[1]]
+          install_julia_env(extras = extras)
 
           # Close Julia session
           use_julia(stop = TRUE)

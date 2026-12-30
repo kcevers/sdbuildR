@@ -9,6 +9,9 @@ using Pkg
 env_path = isdefined(Main, :sdbuildR_env_path) ? sdbuildR_env_path : @__DIR__
 Pkg.activate(env_path)
 
+# Compile once at the end, when the versions of all packages are known
+ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
+
 # SystemDynamicsBuildR.jl from GitHub or, to develop it, from the local copy that
 # the environment variable SDBUILDR_JULIA_PKG_PATH points to
 pkg_path = get(ENV, "SDBUILDR_JULIA_PKG_PATH", "")
@@ -23,6 +26,13 @@ end
 # Install the other dependencies
 println("\nInstalling dependencies...")
 Pkg.instantiate()
+
+# Optional packages (see julia_extras() in R/use_julia.R)
+extras = isdefined(Main, :sdbuildR_extras) ? sdbuildR_extras : String[]
+if !isempty(extras)
+    println("\nInstalling extras: ", join(extras, ", "), "...")
+    Pkg.add(extras)
+end
 
 # Precompile packages for faster loading
 println("\nPrecompiling packages...")
