@@ -169,11 +169,38 @@ webfont_css <- function(font_family) {
 }
 
 
+# Draws a plotly plot again once its webfont has loaded. The first plot on a page is
+# drawn before that, with room in the legend and margins for text in another font, so
+# that the last letters of the legend could be cut off. plotly.js keeps the width of a
+# text per font family, so the family needs another name to be measured again.
+.redraw_with_webfont <- "function(el, x, family) {
+  var fonts = document.fonts;
+  if (!fonts || (fonts.status === 'loaded' && fonts.check('16px \"' + family + '\"'))) return;
+  function rename(obj) {
+    var found = false;
+    Object.keys(obj || {}).forEach(function(key) {
+      if (key === 'family' && obj[key] === family) {
+        obj[key] = family + ', serif';
+        found = true;
+      } else if (obj[key] && typeof obj[key] === 'object') {
+        found = rename(obj[key]) || found;
+      }
+    });
+    return found;
+  }
+  fonts.ready.then(function() {
+    var inLayout = rename(el.layout), inData = rename(el.data);
+    if (inLayout || inData) Plotly.redraw(el);
+  });
+}"
+
+
 #' Attach a webfont to an htmlwidget (plotly or grViz)
 #'
 #' If `font_family` is a webfont id, prepend a <style> tag with the font's
 #' CSS rules to the widget so browsers (including the headless browser used
-#' for exports) can load the font, and record the font in an attribute so
+#' for exports) can load the font, draw a plotly plot again once it has loaded,
+#' and record the font in an attribute so
 #' export_diagram() knows a browser-based export path is required. Any other
 #' `font_family` leaves the widget untouched (it is then resolved as a system
 #' font by whatever renders the widget).
@@ -190,6 +217,9 @@ apply_webfont <- function(pl, font_family) {
   }
 
   pl <- htmlwidgets::prependContent(pl, htmltools::tags$style(htmltools::HTML(css)))
+  if (inherits(pl, "plotly")) {
+    pl <- htmlwidgets::onRender(pl, .redraw_with_webfont, data = font_family)
+  }
   attr(pl, "sdbuildR_webfont") <- font_family
   pl
 }

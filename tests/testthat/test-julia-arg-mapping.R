@@ -4,18 +4,16 @@
 #
 # When sdbuildR translates an R model equation to Julia it ALWAYS emits a
 # positional call: argument *names* are dropped and the values are placed by
-# position. There are two paths in `sort_args()`:
+# position. The arguments are matched as R does and put in the order of the R
+# function's definition (match_r_args()). There are then two paths:
 #
-#   * fill_defaults = TRUE  -> resolve against R's formals, fill the unprovided
-#                              defaults, and reorder into formal order. This is
-#                              the ONLY way a NAMED optional argument (e.g.
-#                              `upper = 10`) can land in the right Julia slot, so
-#                              the Julia target MUST be positional in R's formal
-#                              order.
-#   * fill_defaults = FALSE -> pass the user's arguments through in the given
-#                              order with names dropped. Safe only when the user
-#                              cannot name an argument out of position (≤ 1
-#                              optional arg, in first position).
+#   * fill_defaults = TRUE  -> write out R's defaults for the arguments that are
+#                              not given (fill_r_defaults()), so that e.g.
+#                              `upper = 10` lands in the right Julia slot. The
+#                              Julia target MUST be positional in R's order.
+#   * fill_defaults = FALSE -> only the given arguments. An argument after one that
+#                              is not given is an error (check_r_positions()), as
+#                              Julia would take it for another.
 #
 # Consequence (the contract this file guards):
 #   Any custom Julia function with optional parameters must be (a) positional, in
@@ -38,7 +36,7 @@ arg_map_conv <- function(extra = character()) {
   var_names <- unique(c(
     "x", "y", "a", "b", "tbl", "cond", "times", "n", "s", "p1", "p2", extra
   ))
-  function(eqn) convert_equations_julia("aux", "z", eqn, var_names)[["eqn"]]
+  function(eqn) convert_equations_julia("aux", "z", eqn, var_names)
 }
 
 
@@ -47,8 +45,6 @@ arg_map_conv <- function(extra = character()) {
 # ------------------------------------------------------------------------------
 
 test_that("custom funcs with optional args are registered fill_defaults = TRUE", {
-  sd <- syntax_julia[["syntax_df"]]
-
   # Every function that has more than one user-nameable optional argument, or
   # whose Julia target is positional and order-sensitive, must fill defaults.
   need_fill <- c(
@@ -57,7 +53,7 @@ test_that("custom funcs with optional args are registered fill_defaults = TRUE",
     "step", "ramp", "pulse", "seasonal"
   )
 
-  flagged <- as.logical(sd[["fill_defaults"]][match(need_fill, sd[["R_first_iter"]])])
+  flagged <- syntax_julia[["fill_defaults"]][match(need_fill, syntax_julia[["R"]])]
   expect_true(
     all(flagged),
     info = paste0("Not fill_defaults: ", toString(need_fill[!flagged]))
@@ -65,8 +61,7 @@ test_that("custom funcs with optional args are registered fill_defaults = TRUE",
 })
 
 test_that("paste0() is registered with its dedicated variadic handler", {
-  sd <- syntax_julia[["syntax_df"]]
-  expect_equal(sd[["syntax"]][sd[["R_first_iter"]] == "paste0"], "syntax_paste")
+  expect_equal(syntax_julia[["syntax"]][syntax_julia[["R"]] == "paste0"], "syntax_paste")
 })
 
 test_that("emitted custom-function calls are positional (names never leak)", {
@@ -176,6 +171,55 @@ test_that("grep: value= flag lands in the correct r_grep slot", {
 
 
 # ------------------------------------------------------------------------------
+# Names of arguments
+# ------------------------------------------------------------------------------
+
+test_that("a comparison or text with `=` is not a named argument", {
+  conv <- arg_map_conv()
+  expect_equal(conv("ifelse(x >= 1, 2, 3)"), "ifelse.(x .>= 1.0, 2.0, 3.0)")
+  expect_equal(conv("ifelse(x == \"a = b\", 2, 3)"), "ifelse.(x .== \"a = b\", 2.0, 3.0)")
+  expect_equal(conv("rnorm(1, x != 1, sd = 2)"), "rand(Distributions.Normal(x .!= 1.0, 2.0))")
+  expect_equal(conv("round(x <= 1)"), "round_.(x .<= 1.0)")
+  expect_equal(conv("paste0(\"a=\", x)"), "string.(\"a=\", x)")
+})
+
+test_that("a function of the user with the name of an R function is not used", {
+  conv <- arg_map_conv()
+  eqn <- "rnorm(1, sd = 2) + sd(x) + log(base = 2, x)"
+  expected <- conv(eqn)
+  # Like those of an attached package
+  own <- list(rnorm = function(z) z, sd = function(q) q, log = function(q) q)
+  attach(own, name = "own_functions", warn.conflicts = FALSE)
+  withr::defer(detach("own_functions", character.only = TRUE))
+  expect_equal(conv(eqn), expected)
+})
+
+test_that("arguments are matched by name, as in R", {
+  conv <- arg_map_conv()
+  expect_equal(conv("log(base = 2, x = p1)"), conv("log(p1, 2)"))
+  expect_equal(conv("round(digits = 1, p1)"), conv("round(p1, 1)"))
+  expect_equal(conv("ifelse(no = 3, yes = 4, x > 1)"), conv("ifelse(x > 1, 4, 3)"))
+  expect_equal(conv("rnorm(sd = 2, n = 1)"), conv("rnorm(1, 0, 2)"))
+})
+
+test_that("arguments that R does not accept are an error, with those that it does", {
+  conv <- arg_map_conv()
+  expect_error(conv("hill(x, k = 2)"), "Invalid arguments for `hill\\(\\)`: unused argument \\(k = 2\\).*`midpoint`")
+  expect_error(conv("rnorm(sd = 1)"), "Missing required argument for `rnorm\\(\\)`: `n`")
+})
+
+test_that("an argument that Julia would take for another one is an error", {
+  conv <- arg_map_conv()
+  # na.last would be `decreasing`
+  expect_error(conv("sort(x, na.last = TRUE)"), "`na.last` of `sort\\(\\)` is not supported")
+  expect_error(conv("mean(x, trim = 0.1)"), "`trim` of `mean\\(\\)` is not supported")
+  expect_error(conv("cor(x, y, method = \"spearman\")"), "`method` of `cor\\(\\)` is not supported")
+  # Names that do not matter
+  expect_equal(conv("cbind(a = x, b = y)"), "hcat(x, y)")
+})
+
+
+# ------------------------------------------------------------------------------
 # paste0(): collapse must become join() (regression)
 # ------------------------------------------------------------------------------
 
@@ -189,9 +233,9 @@ test_that("paste0: collapse becomes join(), not an extra string() part", {
   conv <- arg_map_conv()
   # Regression: collapse = "-" previously dropped its name and became a third
   # part, i.e. string.(p1, p2, "-").
-  expect_equal(conv("paste0(p1, p2, collapse = \"-\")"), "join(string.(p1, p2), \"-\")")
+  expect_equal(conv("paste0(p1, p2, collapse = \"-\")"), "join(vcat(string.(p1, p2)), \"-\")")
   # collapse = "" is a real (empty-separator) collapse, distinct from no collapse
-  expect_equal(conv("paste0(p1, collapse = \"\")"), "join(string.(p1), \"\")")
+  expect_equal(conv("paste0(p1, collapse = \"\")"), "join(vcat(string.(p1)), \"\")")
   # collapse = NULL is the R default: no collapse
   expect_equal(conv("paste0(p1, p2, collapse = NULL)"), "string.(p1, p2)")
 })

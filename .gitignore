@@ -14,7 +14,8 @@ inst/Manifest.toml
 /tests/testthat/testdata/insightmaker/delay/
 /tests/testthat/testdata/insightmaker/fix/
 /tests/testthat/testdata/insightmaker/extra/
+/tests/testthat/testdata/insightmaker/validation/
 /tests/testthat/testdata/psychomodels/
-^cran-comments\.md$
+/CRAN-SUBMISSION
 /.claude/
 /.quarto/

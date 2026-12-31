@@ -14,7 +14,7 @@ and a default meta. If specified, \code{template} should be one of:
 \item \strong{logistic_model}: Population growth with carrying capacity (v1.0.0)
 \item \strong{sir}: Epidemic model (Susceptible-Infected-Recovered) (v1.0.0)
 \item \strong{predator_prey}: Lotka-Volterra dynamics (v1.0.0)
-\item \strong{cusp}: Cusp catastrophe (v1.0.0)
+\item \strong{cusp}: Cusp catastrophe (v1.1.0)
 \item \strong{crielaard2022}: Eating behavior (doi: 10.1037/met0000484) (v1.0.0)
 \item \strong{coffee_cup}: Temperature equilibration (Meadows) (v1.0.0)
 \item \strong{bank_account}: Compound interest (Meadows) (v1.0.0)
@@ -31,10 +31,9 @@ and a default meta. If specified, \code{template} should be one of:
 \item \strong{jdr}: Job Demands-Resources Theory (JD-R, version 3.0.0) as formalized in Evers et al. (under review) (v3.0.0)
 }}
 
-\item{version}{Optional semantic version of the template to load. Flexible in
-what it accepts: a number (\code{1}), a string (\code{"1.2.1"}), an optional \code{"v"} prefix
-(\code{"v1"}), a \code{\link[=package_version]{package_version()}} value (injected with \verb{!!}), or a bare symbol
-(\code{v1.0.0}). Matching is prefix-based: \code{version = 1} returns the highest \verb{1.x.y},
+\item{version}{Optional semantic version of the template to load: a number
+(\code{1}), a string (\code{"1.2.1"}, optionally with a \code{"v"} prefix, as in \code{"v1"}), or
+a \code{\link[=package_version]{package_version()}} value. Matching is prefix-based: \code{version = 1} returns the highest \verb{1.x.y},
 \code{version = "1.2"} the highest \verb{1.2.y}, and \code{version = "1.2.1"} is exact.
 Defaults to the latest available version.}
 }

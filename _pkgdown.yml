@@ -14,6 +14,7 @@ articles:
   contents:
   - articles/build
   - articles/ensemble
+  - articles/equilibria
   - articles/unit-tests
   - articles/julia-setup
   - articles/import-export
@@ -29,6 +30,9 @@ reference:
 - title: Ensemble simulations
 - contents:
   - has_concept("ensemble")
+- title: Equilibria and bifurcations
+- contents:
+  - has_concept("analysis")
 - title: Unit testing
 - contents:
   - has_concept("unitTest")

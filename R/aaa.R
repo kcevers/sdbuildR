@@ -11,5 +11,11 @@ if (!exists(".sdbuildR_env")) {
     # whether to announce the start-up wait: use_julia() runs on every simulate() and is
     # a fast no-op once Julia is up, so the notice must not repeat.
     initialized = FALSE
+    # `version`: the Julia version sdbuildR works with, set by julia_version() and
+    # is_julia_version_ok(); absent until known.
   )
 }
+
+# base R has %||% only from R 4.4.0, and sdbuildR supports R >= 4.2.0.
+#' @importFrom rlang %||%
+NULL

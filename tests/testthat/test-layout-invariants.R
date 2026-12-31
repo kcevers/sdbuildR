@@ -71,13 +71,15 @@ test_that("incrementally built model compiles identically to a fresh rebuild", {
     change_type("delta", new_type = "stock") |>
     update("extra", type = "stock", eqn = "1")
 
-  script_incremental <- compile(sfm, filepath_sim = "sim.csv")$script
+  code_incremental <- julia_script(sfm)[c("model", "setup")]
 
-  # Force a full rebuild by discarding the assemble cache
-  sfm_fresh <- invalidate_assemble(sfm, "all")
-  script_fresh <- compile(sfm_fresh, filepath_sim = "sim.csv")$script
+  # Force a full rebuild: recompute the generated columns of the variables
+  # table from scratch, and forget the recently assembled models
+  sfm_fresh <- .prepare_model_for_assembly(sfm)
+  the_assembled[["models"]] <- NULL
+  code_fresh <- julia_script(sfm_fresh)[c("model", "setup")]
 
-  expect_identical(script_incremental, script_fresh)
+  expect_identical(code_incremental, code_fresh)
 })
 
 # --- Property / fuzz: random mutation sequences preserve alignment -----------
@@ -106,14 +108,14 @@ test_that("random mutation sequences keep stock dSdt[] indices aligned", {
       silence(switch(op,
         add = {
           type <- sample(c("stock", "constant", "aux"), 1)
-          update(sfm, fresh, type = type, eqn = "1")
+          update(sfm, !!fresh, type = type, eqn = "1")
         },
         to_stock = change_type(sfm, sample(non_stocks, 1), new_type = "stock"),
         from_stock = change_type(sfm, sample(stocks, 1),
           new_type = sample(c("constant", "aux"), 1)
         ),
         discard = discard(sfm, sample(stocks, 1)),
-        rename = change_name(sfm, sample(names_all, 1), new_name = fresh)
+        rename = change_name(sfm, sample(names_all, 1), new_name = !!fresh)
       )),
       error = function(e) sfm
     )

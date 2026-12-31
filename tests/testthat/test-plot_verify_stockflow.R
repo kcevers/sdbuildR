@@ -236,6 +236,58 @@ test_that("plot() test and label filters intersect correctly", {
   expect_snapshot_plot(snapshot_names, pl)
 })
 
+test_that("plot() draws only the conditions left after filtering", {
+  # Tests 1 and 3 run on conditions 1 and 3, test 2 on condition 2. Filtering
+  # to tests 1 and 3 leaves two of the three conditions, which used to fail
+  # with "subscript out of bounds" on the filtered-out condition 2.
+  sfm <- make_verifiable_sfm() |>
+    update(S, eqn = 10) |>
+    unit_test(label = "S non-negative", expr = "all(S >= 0)") |>
+    unit_test(
+      label = "S constant at zero rate", expr = "all(diff(S) == 0)",
+      conditions = list(rate = 0)
+    ) |>
+    unit_test(
+      label = "S non-negative at half rate", expr = "all(S >= 0)",
+      conditions = list(rate = 0.5)
+    )
+  res <- silence(verify(sfm))
+  expect_equal(res[["n_conditions"]], 3)
+
+  pl <- plot(res, test = c(1L, 3L))
+  expect_plotly(pl)
+  titles <- vapply(
+    plotly::plotly_build(pl)$x$layout$annotations,
+    function(a) a$text, character(1)
+  )
+  expect_true(all(c("Baseline (test 1)", "rate = 0.5 (test 3)") %in% titles))
+  expect_false(any(grepl("test 2", titles, fixed = TRUE)))
+
+  ps <- plot(res, test = c(1L, 3L), condition_display = "slider")
+  slider_labs <- vapply(
+    plotly_layout(ps)$sliders[[1]]$steps,
+    function(s) s$label, character(1)
+  )
+  expect_equal(slider_labs, c("Baseline (test 1)", "rate = 0.5 (test 3)"))
+
+  # Subplots and slider both follow the order of `condition`
+  pl <- plot(res, condition = c(3, 1))
+  titles <- vapply(
+    plotly::plotly_build(pl)$x$layout$annotations,
+    function(a) a$text, character(1)
+  )
+  expect_equal(
+    titles[titles != "Time (seconds)"],
+    c("rate = 0.5 (test 3)", "Baseline (test 1)")
+  )
+  ps <- plot(res, condition = c(3, 1), condition_display = "slider")
+  slider_labs <- vapply(
+    plotly_layout(ps)$sliders[[1]]$steps,
+    function(s) s$label, character(1)
+  )
+  expect_equal(slider_labs, c("rate = 0.5 (test 3)", "Baseline (test 1)"))
+})
+
 test_that("plot() status = 'pass' shows only passing tests", {
   snapshot_names <- "verify-status-pass-only"
   announce_plot_snapshot_files(snapshot_names)

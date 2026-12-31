@@ -236,7 +236,7 @@ test_that("prepare_labels does not wrap when width is large", {
   expect_false(grepl("\n", result$label))
 })
 
-test_that("prepare_labels escapes single quotes for Graphviz", {
+test_that("prepare_labels leaves quotes as they are, and diagrams escape them", {
   names_df <- data.frame(
     name = "var",
     label = "Label with 'quotes'",
@@ -245,8 +245,47 @@ test_that("prepare_labels escapes single quotes for Graphviz", {
 
   result <- prepare_labels(names_df, wrap_width = 25)
 
-  # Single quotes should be escaped
-  expect_true(grepl("\\\\'", result$label))
+  # A legend shows the label as it is
+  expect_equal(result$label, "Label with 'quotes'")
+  expect_equal(escape_dot_("a \"b\" 'c' \\"), "a \\\"b\\\" &#39;c&#39; \\\\")
+  expect_equal(escape_html_("a \"b\" 'c' <"), "a &quot;b&quot; &#39;c&#39; &lt;")
+})
+
+test_that("a diagram is drawn with larger labels if Graphviz fails", {
+  skip_if_not_installed("DiagrammeRsvg")
+  # Graphviz fails for these sizes of the labels
+  sfm <- stockflow() |>
+    stock(Dummy_Stock) |>
+    stock(In_Transit_Stock) |>
+    stock(Shipping_W_h_Stock, label = "Shipping W/h Stock") |>
+    flow(Load, eqn = Dummy_Stock, from = Shipping_W_h_Stock, to = In_Transit_Stock) |>
+    flow(Flow, eqn = Load, to = Dummy_Stock) |>
+    flow(Flow_1, eqn = 1, from = Dummy_Stock, label = "Flow") |>
+    flow(Production_in, eqn = 1, to = Shipping_W_h_Stock)
+  pl <- plot(sfm, show_eqn = FALSE)
+  suppressWarnings(expect_error(DiagrammeRsvg::export_svg(pl)))
+  expect_no_warning(svg <- diagram_to_svg(pl))
+  expect_match(svg, "</svg>", fixed = TRUE)
+
+  # Other diagrams stay the same. In the browser, the same change is made.
+  pl <- plot(stockflow("sir"))
+  expect_equal(diagram_to_svg(pl), DiagrammeRsvg::export_svg(pl))
+  expect_match(pl$x$diagram, larger_labels_[["from"]], fixed = TRUE)
+  expect_equal(pl$jsHooks$render[[1]]$data, unname(larger_labels_))
+})
+
+test_that("labels with special characters work in diagrams", {
+  skip_if_not_installed("DiagrammeRsvg")
+  label <- "A \"big\" & <old> one\\"
+  sfm <- stockflow() |>
+    stock(S, eqn = 1, label = label) |>
+    constant(k, eqn = 1, label = label) |>
+    aux(a, eqn = k, label = label) |>
+    flow(f, eqn = a, to = S, label = label)
+  for (show_eqn in c(TRUE, FALSE)) {
+    svg <- DiagrammeRsvg::export_svg(plot(sfm, show_eqn = show_eqn, show_constants = TRUE))
+    expect_match(svg, "&quot;big&quot; &amp;", fixed = TRUE)
+  }
 })
 
 # ============================================================================
@@ -318,12 +357,16 @@ test_that("extract_plot_params overrides defaults with provided values", {
   expect_equal(result$ylab, "Y") # Not overridden
 })
 
-test_that("extract_plot_params ignores unknown parameters in defaults", {
+test_that("extract_plot_params rejects unknown parameters", {
   defaults <- list(main = "Title", xlab = "X")
-  dots <- list(main = "New", unknown_param = "value")
 
-  result <- extract_plot_params(dots, defaults)
+  expect_error(
+    extract_plot_params(list(main = "New", unknown_param = "value"), defaults),
+    "unknown_param"
+  )
 
+  # xlim and ylim pass through without being in the defaults.
+  result <- extract_plot_params(list(main = "New", xlim = c(0, 1)), defaults)
   expect_equal(result$main, "New")
   expect_equal(length(names(result)), 2) # Only defaults
 })

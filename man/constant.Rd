@@ -4,7 +4,7 @@
 \alias{constant}
 \title{Add or modify constants}
 \usage{
-constant(object, name, eqn = 0, label = name, doc = "", non_negative = FALSE)
+constant(object, name, eqn = 0, label = name, doc = "")
 }
 \arguments{
 \item{object}{Stock-and-flow model, object of class \code{\link{stockflow}}.}
@@ -16,8 +16,6 @@ constant(object, name, eqn = 0, label = name, doc = "", non_negative = FALSE)
 \item{label}{Name of variable used for plotting. Defaults to the same as name.}
 
 \item{doc}{Description of variable. Defaults to \code{""} (no description).}
-
-\item{non_negative}{If TRUE, variable is enforced to be non-negative (i.e., strictly 0 or positive). Defaults to \code{FALSE}.}
 }
 \value{
 A stock-and-flow model object of class \code{\link{stockflow}}

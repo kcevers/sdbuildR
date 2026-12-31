@@ -18,7 +18,10 @@ template_registry <- function() {
       description = "Population growth with carrying capacity",
       build = function() {
         stockflow() |>
-          meta(name = "Logistic model") |>
+          meta(
+            name = "Logistic model",
+            caption = "Population growth that levels off at the carrying capacity"
+          ) |>
           sim_settings(stop = 200, time_units = "weeks") |>
           update("X", "stock", eqn = ".01", label = "Population size") |>
           update("births", "flow", eqn = "r * X", to = "X", label = "Births") |>
@@ -33,7 +36,10 @@ template_registry <- function() {
       description = "Epidemic model (Susceptible-Infected-Recovered)",
       build = function() {
         stockflow() |>
-          meta(name = "Susceptible-Infected-Recovered (SIR)") |>
+          meta(
+            name = "Susceptible-Infected-Recovered (SIR)",
+            caption = "Spread of an infection in a closed population"
+          ) |>
           sim_settings(start = 0, stop = 20, time_units = "weeks") |>
           update("susceptible", "stock", eqn = "99999", label = "Susceptible") |>
           update("infected", "stock", eqn = 1, label = "Infected") |>
@@ -52,8 +58,11 @@ template_registry <- function() {
       description = "Lotka-Volterra dynamics",
       build = function() {
         stockflow() |>
-          meta(name = "Predator-Prey Dynamics (Lotka-Volterra)") |>
-          sim_settings(method = "euler", stop = 50, time_units = "weeks") |>
+          meta(
+            name = "Predator-Prey Dynamics (Lotka-Volterra)",
+            caption = "Cycles in the number of predators and their prey"
+          ) |>
+          sim_settings(method = "rk4", stop = 50, time_units = "weeks") |>
           update("predator", "stock", eqn = 10, label = "Predator") |>
           update("prey", "stock", eqn = 50, label = "Prey") |>
           update("predator_births", "flow",
@@ -84,19 +93,25 @@ template_registry <- function() {
     ),
     list(
       name = "cusp",
-      version = "1.0.0",
+      version = "1.1.0",
       description = "Cusp catastrophe",
       build = function() {
+        # Noise: sigma * rnorm(1) / sqrt(dt) in a flow is Euler-Maruyama for
+        # sigma * dW, so its size does not depend on dt.
         stockflow() |>
-          meta(name = "Cusp Catastrophe") |>
+          meta(
+            name = "Cusp Catastrophe",
+            caption = "Noise causes jumps between two stable equilibria"
+          ) |>
           sim_settings(method = "euler", stop = 500, time_units = "") |>
           update("x", "stock", eqn = .1) |>
           update("dxdt", "flow",
-            eqn = "a + b*x - x^3 + rnorm(1, dt)",
+            eqn = "a + b*x - x^3 + sigma * rnorm(1) / sqrt(dt)",
             to = "x"
           ) |>
-          update("a", "constant", eqn = 2, label = "Normal variable") |>
-          update("b", "constant", eqn = 2, label = "Splitting variable")
+          update("a", "constant", eqn = 0, label = "Normal variable") |>
+          update("b", "constant", eqn = 2, label = "Splitting variable") |>
+          update("sigma", "constant", eqn = 0.7, label = "Noise intensity")
       }
     ),
     list(
@@ -107,6 +122,7 @@ template_registry <- function() {
         stockflow() |>
           meta(
             name = "Eating Behaviour (Crielaard et al., 2022)",
+            caption = "Hunger, food intake, and compensatory behaviour, with the parameters of the control group",
             doi = "10.1037/met0000484"
           ) |>
           sim_settings(time_units = "days", stop = 100) |>
@@ -206,7 +222,7 @@ template_registry <- function() {
             name = "Lorenz Attractor",
             caption = "Lorenz Attractor system for chaotic dynamics"
           ) |>
-          sim_settings(stop = 50, time_units = "") |>
+          sim_settings(method = "rk4", stop = 50, time_units = "") |>
           # Stocks
           update("x", "stock", eqn = "1") |>
           update("y", "stock", eqn = "1") |>
@@ -231,7 +247,7 @@ template_registry <- function() {
             name = "Rossler Attractor",
             caption = "Chaotic Rossler system in 3D"
           ) |>
-          sim_settings(stop = 100, time_units = "") |>
+          sim_settings(method = "rk4", stop = 100, time_units = "") |>
           # Stocks
           update("x", "stock", eqn = "1") |>
           update("y", "stock", eqn = "1") |>
@@ -256,7 +272,7 @@ template_registry <- function() {
             name = "Van der Pol Oscillator",
             caption = "Nonlinear oscillator with limit cycle behavior"
           ) |>
-          sim_settings(stop = 50, time_units = "") |>
+          sim_settings(method = "rk4", stop = 50, time_units = "") |>
           # Stocks
           update("x", "stock", eqn = "0.1", label = "Position") |>
           update("y", "stock", eqn = "0", label = "Velocity") |>
@@ -277,7 +293,7 @@ template_registry <- function() {
             name = "Duffing Oscillator",
             caption = "Nonlinear oscillator with forcing"
           ) |>
-          sim_settings(stop = 100, time_units = "") |>
+          sim_settings(method = "rk4", stop = 100, time_units = "") |>
           # Stocks
           update("x", "stock", eqn = "0.1", label = "Position") |>
           update("y", "stock", eqn = "0", label = "Velocity") |>
@@ -305,7 +321,7 @@ template_registry <- function() {
       build = function() {
         stockflow() |>
           meta(name = "Chua's Circuit", caption = "Chaotic electronic circuit model") |>
-          sim_settings(stop = 50, time_units = "") |>
+          sim_settings(method = "rk4", stop = 50, time_units = "") |>
           # Stocks
           update("x", "stock", eqn = "0.1", label = "Voltage 1") |>
           update("y", "stock", eqn = "0", label = "Voltage 2") |>
@@ -347,7 +363,7 @@ template_registry <- function() {
       build = function() {
         stockflow() |>
           sim_settings(start = "0.0", stop = round(365 / 2), dt = "0.01", time_units = "days", only_stocks = FALSE) |>
-          meta(name = "Burnout") |>
+          meta(name = "Burnout", caption = "Toy model of engagement, enjoyment, and overcommitment") |>
           stock("engagement", eqn = 0.3, label = "Engagement") |>
           stock("enjoyment", eqn = 0.3, label = "Enjoyment") |>
           flow("overcommitment", eqn = "enjoyment * new_projects", from = "enjoyment", label = "Overcommitment") |>
@@ -381,7 +397,7 @@ template_registry <- function() {
       build = function() {
         stockflow() |>
           meta(name = "FitzHugh-Nagumo (Neuronal Dynamics)", caption = "Excitable neuron model with fast voltage and slow recovery") |>
-          sim_settings(start = 0, stop = 120, dt = 0.01, time_units = "ms") |>
+          sim_settings(start = 0, stop = 120, dt = 0.01, time_units = "") |>
           update("voltage", "stock", eqn = "-1", label = "Voltage") |>
           update("recovery", "stock", eqn = "1", label = "Recovery") |>
           update("dvoltage_dt", "flow",
@@ -393,7 +409,8 @@ template_registry <- function() {
             to = "recovery", label = "Recovery change"
           ) |>
           update(c("a", "b", "tau", "input_current"), "constant",
-            eqn = c("0.7", "0.8", "12.5", "0.5")
+            eqn = c("0.7", "0.8", "12.5", "0.5"),
+            label = c("a", "b", "tau", "Input current")
           )
       }
     ),
@@ -404,13 +421,14 @@ template_registry <- function() {
       build = function() {
         stockflow() |>
           sim_settings(start = "0.0", stop = "10.0", dt = "0.01", time_units = "hours", only_stocks = FALSE) |>
-          meta(name = "Queue Model", description = "A simple model of a queue of people waiting for service") |>
+          meta(name = "Queue Model", caption = "A simple model of a queue of people waiting for service") |>
           stock("people", eqn = 0, label = "People Waiting in Queue") |>
           flow("arrivals", eqn = 1, to = "people", label = "Arrivals") |>
           flow("leave", eqn = "people^10", from = "people", label = "Tired of Waiting") |>
           flow("service", eqn = "service_rate * people", from = "people", label = "Service") |>
           constant("service_rate", eqn = 0.5, label = "Service Rate") |>
-          aux("satisfaction", eqn = "service / (service + leave)", label = "Satisfaction")
+          # Equal to service / (service + leave), but also defined for an empty queue
+          aux("satisfaction", eqn = "service_rate / (service_rate + people^9)", label = "Satisfaction")
       }
     ),
     list(
@@ -420,7 +438,10 @@ template_registry <- function() {
       build = function() {
         stockflow() |>
           sim_settings(start = "0.0", stop = "182.0", dt = "0.01", seed = "123", time_units = "days", only_stocks = FALSE, save_length = 50) |>
-          meta(name = "Job Demands and Resources (JD-R) Theory") |>
+          meta(
+            name = "Job Demands and Resources (JD-R) Theory",
+            caption = "Base model in which job demands reduce energy"
+          ) |>
           stock("demands", eqn = 0.05, label = "Job Demands") |>
           stock("energy", eqn = 0.3, label = "Energy") |>
           flow("effort", eqn = "demands * energy", from = "energy", label = "Effort") |>
@@ -434,7 +455,10 @@ template_registry <- function() {
       build = function() {
         stockflow() |>
           sim_settings(start = "0.0", stop = "182.0", dt = "0.01", seed = "123", time_units = "days", only_stocks = FALSE, save_length = 50) |>
-          meta(name = "Job Demands and Resources (JD-R) Theory") |>
+          meta(
+            name = "Job Demands and Resources (JD-R) Theory",
+            caption = "Development of burnout from job demands and resources"
+          ) |>
           stock("demands", eqn = "runif(1)", label = "Job Demands") |>
           stock("energy", eqn = "runif(1)", label = "Energy") |>
           stock("engagement", eqn = "runif(1)", label = "Work Engagement") |>
@@ -472,7 +496,10 @@ template_registry <- function() {
       build = function() {
         stockflow() |>
           sim_settings(start = "0.0", stop = "182.0", dt = "0.01", seed = "123", time_units = "days", only_stocks = FALSE, save_length = 50) |>
-          meta(name = "Job Demands and Resources (JD-R) Theory") |>
+          meta(
+            name = "Job Demands and Resources (JD-R) Theory",
+            caption = "Development of burnout from job demands and resources"
+          ) |>
           stock("demands", eqn = "runif(1)", label = "Job Demands") |>
           stock("energy", eqn = "runif(1)", label = "Energy") |>
           stock("engagement", eqn = "runif(1)", label = "Work Engagement") |>
@@ -655,19 +682,5 @@ templates <- function(template, version = NULL) {
 
   entry <- entries[[which(available == chosen)[1]]]
 
-  # Each builder chains ~10 update()/sim_settings() calls, every one of which
-  # eagerly rebuilds the assembly cache. Defer that during the build and
-  # assemble once at the end: the cache is hash-gated, so the resulting model
-  # is identical for a fraction of the cost.
-  object <- withr::with_envvar(
-    new = c(SDBUILDR_DEFER_CODEGEN = "true"),
-    entry$build()
-  )
-  object <- meta(object, version = chosen)
-
-  # Outside the with_envvar() block, so a session that globally defers codegen
-  # stays deferred.
-  object <- maybe_pre_assemble(object)
-
-  object
+  meta(entry$build(), version = chosen)
 }

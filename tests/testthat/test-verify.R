@@ -396,6 +396,85 @@ test_that("verify() deduplicates sims: two tests sharing conditions map to the s
   }
 })
 
+test_that("verify() simulates the same conditions once, whatever their order", {
+  skip_on_cran()
+  sfm <- make_verifiable_sfm() |>
+    unit_test(label = "a", expr = all(S == 5), conditions = list(rate = 0, S = 5)) |>
+    unit_test(label = "b", expr = all(diff(S) == 0), conditions = list(S = 5, rate = 0)) |>
+    # The same values the other way around are other conditions
+    unit_test(label = "c", expr = all(S == 0), conditions = list(rate = 5, S = 0))
+
+  result <- silence(verify(sfm))
+  expect_length(result[["sims"]], 2L)
+  expect_equal(result[["condition"]], c(a = 1L, b = 1L, c = 2L))
+  expect_equal(as.data.frame(result)[["status"]], rep("pass", 3))
+})
+
+test_that("verify() does not simulate inactive tests", {
+  skip_on_cran()
+  sfm <- make_verifiable_sfm() |>
+    unit_test(label = "off", expr = all(S == 0), conditions = list(rate = 1), active = FALSE) |>
+    unit_test(label = "on", expr = all(S >= 0)) |>
+    unit_test(label = "off, same conditions", expr = all(S > 1), active = FALSE)
+
+  result <- silence(verify(sfm))
+  expect_equal(result[["n_conditions"]], 1L)
+  expect_length(result[["sims"]], 1L)
+  expect_equal(result[["condition"]], c(off = NA, on = 1L, "off, same conditions" = 1L))
+
+  df <- as.data.frame(result)
+  expect_equal(df[["status"]], c("skip", "pass", "skip"))
+  expect_equal(df[["condition"]], c(NA, 1L, 1L))
+  expect_equal(as.data.frame(result, condition = 1)[["test"]], 2:3)
+
+  sims <- as.data.frame(result, which = "sims")
+  expect_equal(unique(sims[["test"]]), "2, 3")
+  expect_error(as.data.frame(result, which = "sims", test = 1), "Inactive tests are not simulated")
+  expect_no_error(plot(result))
+
+  # Activating the test simulates its conditions
+  result <- silence(verify(unit_test(sfm, test = 1, active = TRUE)))
+  expect_length(result[["sims"]], 2L)
+})
+
+test_that("verify() works when all tests are inactive", {
+  skip_on_cran()
+  sfm <- make_verifiable_sfm() |>
+    unit_test(label = "on", expr = all(S >= 0)) |>
+    unit_test(label = "off", expr = all(S == 0), active = FALSE)
+
+  result <- silence(verify(sfm, test = 2))
+  expect_equal(result[["sims"]], list())
+  expect_equal(as.data.frame(result)[["status"]], "skip")
+  expect_message(print(result), "1/1 test skipped")
+  expect_error(plot(result), "all tests are inactive")
+  expect_error(as.data.frame(result, which = "sims"), "test = 2, active = TRUE")
+})
+
+test_that("verify() explains why a test failed", {
+  skip_on_cran()
+  sfm <- make_verifiable_sfm() |>
+    update(S, eqn = 10) |>
+    update(up, type = "stock", eqn = 1) |>
+    unit_test(label = "one", expr = all(S == 10)) |>
+    unit_test(label = "two", expr = all(c(S, up) < 1)) |>
+    unit_test(label = "braces", expr = sapply(1, function(i) {
+      mean(S)
+    }) < 0) |>
+    unit_test(label = "other", expr = identical(S, up))
+
+  result <- silence(verify(sfm))
+  message <- as.data.frame(result)[["message"]]
+  expect_match(message[[1]], "^S first differs from 10 at time 1 \\(by .*\\)\\. Largest difference: .* at time 10\\.$")
+  expect_equal(message[[2]], "S first reaches 1 at time 0 (10).\nup first reaches 1 at time 0 (1).")
+  expect_equal(message[[4]], "Expected: TRUE\nActual: FALSE")
+
+  # Each line is printed on its own, and code between braces is not evaluated
+  printed <- cli::cli_fmt(print(result))
+  expect_true(any(grepl("^ *S first reaches 1 at time 0 \\(10\\)\\.$", printed)))
+  expect_true(any(grepl("function(i) {", printed, fixed = TRUE)))
+})
+
 
 test_that("as.data.frame.verify_stockflow returns a data frame with expected columns", {
   skip_on_cran()

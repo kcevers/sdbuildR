@@ -7,9 +7,9 @@
 import_desolve(model, params, init, times, method = "lsoda", name = NULL)
 }
 \arguments{
-\item{model}{A deSolve-style ODE function with arguments \verb{(t, state, parameters)}.}
+\item{model}{A deSolve-style ODE function. Its first three arguments are the time, the states, and the parameters, whatever their names.}
 
-\item{params}{Named numeric vector of model parameters (constants).}
+\item{params}{Named numeric vector or list of model parameters (constants).}
 
 \item{init}{Named numeric vector of initial state values (stocks).}
 
@@ -28,22 +28,41 @@ Convert a model written for \href{https://cran.r-project.org/package=deSolve}{de
 into a stock-and-flow model of class \code{\link{stockflow}}.
 }
 \details{
-The model function must follow the canonical deSolve convention:
+The states of the model become stocks, the parameters become constants, and the
+other variables that the model function calculates become flows or auxiliaries. The
+model function has three arguments, for the time, the states and the parameters,
+and returns a list with the rate of change of each state, in the order of \code{init}:
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{model <- function(t, state, parameters) \{
   with(as.list(c(state, parameters)), \{
-    dX <- <rate expression>   # d<VarName> for each state in init
-    list(c(dX))
+    births <- birth_rate * N
+    dN <- births
+    list(c(dN))
   \})
 \}
 }\if{html}{\out{</div>}}
 
-State variable names are taken from \code{names(init)}, parameter names from
-\code{names(params)}. Each \verb{d<VarName>} assignment inside the \code{with()} block is
-parsed as the net rate of change for stock \code{VarName} and becomes a flow in
-the sfm. Any other assignments in the \code{with()} block (intermediate
-calculations) are imported as auxiliary variables in the order they appear.
+States and parameters can also be used as \code{state[["N"]]}, \code{state["N"]} or \code{state$N}.
+
+A variable that is only added to one stock, or subtracted from one stock, or both,
+becomes a flow: with \code{dS <- -infection} and \code{dI <- infection - recovery}, \code{infection}
+is a flow from \code{S} to \code{I}. Any other rate of change becomes one flow, called
+\code{net_} and the name of the stock.
+
+Functions you defined that the model uses are imported too. Those made with
+\code{\link[stats:approxfun]{stats::approxfun()}} become lookups.
+
+Each variable can only be given a value once, outside of \code{if} and \code{for}. Write
+\code{a <- if (N > 5) 1 else 2} instead of \code{if (N > 5) a <- 1 else a <- 2}.
 }
+\section{Scripts from \code{export_model()}}{
+
+To import a script that was made with \code{\link[=export_model]{export_model(format = "deSolve")}},
+run it, and use the objects it creates:
+\code{import_desolve(ode_func, constants, init, times, method = "euler")}. The \code{method} is
+at the end of the script.
+}
+
 \examples{
 logistic_model <- function(t, state, parameters) {
   with(as.list(c(state, parameters)), {

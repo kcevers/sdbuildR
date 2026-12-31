@@ -209,13 +209,10 @@ test_that("order_equations() handles empty model gracefully", {
   expect_type(result, "list")
   expect_true("static" %in% names(result))
   expect_true("dynamic" %in% names(result))
-  expect_true("static_and_dynamic" %in% names(result))
   expect_false(result[["static"]][["issue"]])
   expect_false(result[["dynamic"]][["issue"]])
-  expect_false(result[["static_and_dynamic"]][["issue"]])
   expect_length(result[["static"]][["order"]], 0)
   expect_length(result[["dynamic"]][["order"]], 0)
-  expect_length(result[["static_and_dynamic"]][["order"]], 0)
 })
 
 test_that("order_equations() warns for circular dependencies in static part", {
@@ -232,7 +229,6 @@ test_that("order_equations() warns for circular dependencies in static part", {
   )
 
   # No dynamic part, only static
-  expect_true(result[["static_and_dynamic"]][["issue"]])
   expect_true(result[["static"]][["issue"]])
   expect_false(result[["dynamic"]][["issue"]])
 })
@@ -250,9 +246,45 @@ test_that("order_equations() warns for circular dependencies in aux", {
   )
 
   # No static part, only dynamic
-  expect_true(result[["static_and_dynamic"]][["issue"]])
   expect_false(result[["static"]][["issue"]])
   expect_true(result[["dynamic"]][["issue"]])
+})
+
+
+test_that("a circular dependency says which variable uses which", {
+  sfm <- stockflow() |>
+    aux(a, eqn = 2 * b) |>
+    aux(b, eqn = c1 + 1) |>
+    aux(c1, eqn = a)
+  result <- order_equations(sfm, print_msg = FALSE)
+  uses <- apply(result[["dynamic"]][["edge_list"]], 1, paste, collapse = " uses ")
+  expect_setequal(uses, c("a uses b", "b uses c1", "c1 uses a"))
+  expect_match(result[["dynamic"]][["msg"]], "- a depends on b")
+})
+
+test_that("the static part has the auxiliaries and flows that initial values use", {
+  sfm <- stockflow() |>
+    constant(k, eqn = 3) |>
+    aux(a, eqn = 2 * k) |>
+    aux(b, eqn = a + 1) |>
+    aux(other, eqn = s + 1) |>
+    flow(f, eqn = b / 2, to = s) |>
+    stock(s, eqn = f)
+
+  result <- order_equations(sfm, print_msg = FALSE)
+  # In this order, and without `other`, which is only needed during the simulation
+  expect_equal(result[["static"]][["order"]], c("k", "a", "b", "f", "s"))
+  expect_setequal(result[["dynamic"]][["order"]], c("a", "b", "other", "f"))
+})
+
+test_that("an initial value and the auxiliary it uses cannot use each other", {
+  sfm <- stockflow() |>
+    aux(a, eqn = 2 * s) |>
+    stock(s, eqn = a)
+  expect_warning(result <- order_equations(sfm), "Could not order static equations")
+  expect_true(result[["static"]][["issue"]])
+  expect_false(result[["dynamic"]][["issue"]])
+  expect_error(simulate(sfm), "Circular")
 })
 
 
@@ -286,4 +318,21 @@ test_that("dependencies() backward compat: strings still work for name", {
   deps <- dependencies(sfm, name = "susceptible")
   expect_equal(length(deps), 1L)
   expect_true("susceptible" %in% names(deps))
+})
+
+test_that("find_free_names() leaves out names the expression defines", {
+  free <- function(eqn) find_free_names(parse(text = eqn))
+
+  expect_equal(free("a * b + a"), c("a", "b"))
+  expect_equal(free("{ z <- a; z + b }"), c("a", "b"))
+  expect_equal(free("{ a -> z; z + b }"), c("a", "b"))
+  expect_equal(free("function(x) x * a"), "a")
+  expect_equal(free("for (i in 1:n) i * a"), c("n", "a"))
+
+  # Read before it is assigned, or defined only inside a function
+  expect_equal(free("{ a <- a * 2; a }"), "a")
+  expect_equal(free("{ f <- function(x) x; x }"), "x")
+
+  # Named and empty arguments
+  expect_equal(free("{ z <- m[1, ]; max(z, na.rm = a) }"), c("m", "a"))
 })

@@ -154,6 +154,39 @@ test_that("deSolve's rk2 is Heun's method, not the midpoint method", {
   expect_equal(sim_methods("Heun()", from = "Julia", to = "R"), "rk2")
 })
 
+test_that("solvers for stiff models switch to Tsit5() in Julia, with a warning", {
+  expect_false("Rosenbrock23()" %in% sim_methods(from = "Julia"))
+  expect_false("Rosenbrock23()" %in% sim_methods()[["Julia"]])
+
+  stiff <- c(
+    "lsode", "lsodes", "bdf", "bdf_d", "vode", "daspk", "radau", "impAdams",
+    "impAdams_d", "irk3r", "irk5r", "irk4hh", "irk4l", "irk6kb", "irk6l"
+  )
+  for (method in stiff) {
+    expect_warning(
+      expect_equal(sim_methods(method, from = "R", to = "Julia"), "Tsit5()"),
+      "stiff models"
+    )
+  }
+  expect_warning(
+    expect_equal(sim_methods("Rosenbrock23()", from = "Julia"), "Tsit5()"),
+    "stiff models"
+  )
+  expect_warning(
+    expect_equal(sim_methods("rosenbrock23", from = "Julia"), "Tsit5()"),
+    "stiff models"
+  )
+
+  # As users set them, and R still solves with them
+  sfm <- stockflow("sir") |> sim_settings(method = "lsode")
+  expect_warning(sfm_j <- sim_settings(sfm, language = "Julia"), "stiff models")
+  expect_equal(sfm_j[["sim_settings"]][["method"]], "Tsit5()")
+  expect_warning(sfm_j <- sim_settings(sfm_j, method = "Rosenbrock23()"), "stiff models")
+  expect_equal(sfm_j[["sim_settings"]][["method"]], "Tsit5()")
+  sfm_r <- sim_settings(sfm_j, language = "R", method = "lsode")
+  expect_equal(sfm_r[["sim_settings"]][["method"]], "lsode")
+})
+
 test_that("approximate translations warn and exact ones do not", {
   expect_no_warning(sim_methods("rk4", from = "R", to = "Julia"))
   expect_no_warning(sim_methods("euler", from = "R", to = "Julia"))

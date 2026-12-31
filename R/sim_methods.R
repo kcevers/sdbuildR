@@ -30,6 +30,10 @@ r_solver_arg <- function(method) {
 #'
 #' Translate between deSolve and DifferentialEquations.jl solver names, or validate that a given solver name is recognized in either language. This is used internally to allow users to specify familiar R solvers when using Julia for simulation, and to provide warnings when an exact equivalent is not available.
 #'
+#' Solvers for stiff models (e.g. `"lsode"`, `"bdf"`, `"radau"` and the `"irk"`
+#' methods) are only supported in R. In Julia they are replaced by `"Tsit5()"`,
+#' with a warning.
+#'
 #' @param method Solver name to validate or translate.
 #' @param from Source solver family, either `"R"` or `"Julia"`.
 #' @param to Target solver family when translating, either `"R"` or `"Julia"`.
@@ -88,6 +92,8 @@ sim_methods <- function(method, from = NULL, to = NULL) {
       impAdams_d = list(translation = "Rosenbrock23()", alternatives = NULL, approximate = TRUE),
       radau = list(translation = "Rosenbrock23()", alternatives = NULL, approximate = TRUE)
     ),
+    # The solvers in julia_unavailable() (Rosenbrock23()) stay in these lists, so
+    # that supporting them again only takes removing them there.
     julia_to_r = list(
       "Euler()" = list(translation = "euler", alternatives = NULL),
       # OrdinaryDiffEq has no ForwardEuler; accept the name but resolve it to Euler().
@@ -132,8 +138,23 @@ sim_methods <- function(method, from = NULL, to = NULL) {
     NULL
   }
 
+  unavailable <- julia_unavailable()
+  julia_methods <- setdiff(names(solver_dict$julia_to_r), names(unavailable))
+
+  # Warn that a stiff solver is not available in Julia, and return the solver used
+  # instead.
+  use_julia_fallback <- function(method, julia_method) {
+    fallback <- unavailable[[julia_method]]
+    cli::cli_warn(c(
+      "!" = "{.val {method}} is a solver for stiff models, which {.pkg sdbuildR} does not support in Julia.",
+      "i" = "Using {.val {fallback}} instead.",
+      ">" = "To solve stiff models, simulate in R with a method such as {.val lsode}."
+    ))
+    fallback
+  }
+
   if (missing(method) && is.null(from)) {
-    return(list(R = names(solver_dict$r_to_julia), Julia = names(solver_dict$julia_to_r)))
+    return(list(R = names(solver_dict$r_to_julia), Julia = julia_methods))
   }
 
   if (!is.null(from)) from <- clean_language(from)
@@ -143,7 +164,7 @@ sim_methods <- function(method, from = NULL, to = NULL) {
     if (from == "R") {
       return(names(solver_dict$r_to_julia))
     }
-    return(names(solver_dict$julia_to_r))
+    return(julia_methods)
   }
 
   if (is.null(from)) {
@@ -172,6 +193,9 @@ sim_methods <- function(method, from = NULL, to = NULL) {
     if (!translate) {
       return(method)
     }
+    if (solver_info$translation %in% names(unavailable)) {
+      return(use_julia_fallback(method, solver_info$translation))
+    }
     if (isTRUE(solver_info$approximate)) {
       cli::cli_warn(c(
         "!" = "No exact Julia equivalent for {.val {method}}.",
@@ -190,6 +214,9 @@ sim_methods <- function(method, from = NULL, to = NULL) {
   }
   solver_info <- solver_dict$julia_to_r[[method_clean]]
   if (!translate) {
+    if (method_clean %in% names(unavailable)) {
+      return(use_julia_fallback(method_clean, method_clean))
+    }
     # Resolve aliases to the solver Julia actually defines.
     return(if (is.null(solver_info$canonical)) method_clean else solver_info$canonical)
   }
@@ -201,4 +228,19 @@ sim_methods <- function(method, from = NULL, to = NULL) {
     "i" = "Using {.val {solver_info$alternatives[[1]]}} as the closest supported R solver."
   ))
   return(solver_info$alternatives[[1]])
+}
+
+
+#' Julia solvers sdbuildR does not support, and the solver used instead
+#'
+#' Solvers for stiff models are not supported in Julia: OrdinaryDiffEqRosenbrock,
+#' which provides Rosenbrock23(), makes the Julia installation about 650 MB larger
+#' and slower to install and load, while deSolve solves stiff models in R. To support
+#' them again, add the package to SystemDynamicsBuildR.jl (its Project.toml and the
+#' solvers in src/run.jl), and remove the solver here.
+#'
+#' @returns Named character vector: the solver used instead, named by the solver.
+#' @noRd
+julia_unavailable <- function() {
+  c("Rosenbrock23()" = "Tsit5()")
 }

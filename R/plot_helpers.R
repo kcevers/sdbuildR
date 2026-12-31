@@ -143,9 +143,6 @@ prepare_labels <- function(names_df, wrap_width, format_label = FALSE, deduplica
     )
   }
 
-  # Escape single quotes for Graphviz/DiagrammeR compatibility
-  names_df[["label"]] <- gsub("'", "\\\\'", names_df[["label"]])
-
   # Text wrap to prevent long labels from squishing plots
   names_df[["label"]] <- str_wrap_(names_df[["label"]], width = wrap_width)
 
@@ -170,14 +167,62 @@ prepare_labels <- function(names_df, wrap_width, format_label = FALSE, deduplica
 #' Escape characters that are special in Graphviz HTML-like labels
 #'
 #' @param x Character vector.
-#' @returns Character vector with &, <, and > escaped.
+#' @returns Character vector with &, <, > and quotes escaped.
 #' @noRd
 #'
 escape_html_ <- function(x) {
   x <- gsub("&", "&amp;", x, fixed = TRUE)
   x <- gsub("<", "&lt;", x, fixed = TRUE)
   x <- gsub(">", "&gt;", x, fixed = TRUE)
-  x
+  x <- gsub("\"", "&quot;", x, fixed = TRUE)
+  # DiagrammeR turns single quotes into double quotes
+  gsub("'", "&#39;", x, fixed = TRUE)
+}
+
+
+#' Draw a diagram again if Graphviz fails
+#'
+#' Graphviz sometimes fails to draw the arrows ("Pshortestpath failed"), because of
+#' rounding errors for certain sizes of the labels. It works with slightly larger
+#' labels: `quantum` rounds their sizes up, here to 0.05 inch.
+#'
+#' `retry_diagram()` does this in the browser, where Graphviz runs, and
+#' `diagram_to_svg()` when a diagram is exported.
+#'
+#' @param pl Diagram made with [DiagrammeR::grViz()].
+#' @returns The diagram, or a string with the SVG.
+#' @noRd
+#'
+retry_diagram <- function(pl) {
+  htmlwidgets::onRender(pl, "function(el, x, change) {
+    if (el.querySelector('svg')) return;
+    el.innerHTML = '';
+    x.diagram = x.diagram.replace(change[0], change[1]);
+    HTMLWidgets.widgets.find(w => w.name === 'grViz').renderValue(el, x);
+  }", data = unname(larger_labels_))
+}
+
+diagram_to_svg <- function(pl) {
+  # Before it fails, Graphviz gives warnings that mean nothing to the user
+  tryCatch(suppressWarnings(DiagrammeRsvg::export_svg(pl)), error = function(e) {
+    pl$x$diagram <- sub(larger_labels_[["from"]], larger_labels_[["to"]], pl$x$diagram, fixed = TRUE)
+    DiagrammeRsvg::export_svg(pl)
+  })
+}
+
+larger_labels_ <- c(from = "splines = true", to = "splines = true, quantum = 0.05")
+
+
+#' Escape characters that are special in quoted Graphviz strings
+#'
+#' @param x Character vector.
+#' @returns Character vector with backslashes and quotes escaped.
+#' @noRd
+#'
+escape_dot_ <- function(x) {
+  x <- gsub("([\\\\\"])", "\\\\\\1", x)
+  # DiagrammeR turns single quotes into double quotes
+  gsub("'", "&#39;", x, fixed = TRUE)
 }
 
 
@@ -220,9 +265,6 @@ eqn_field_ <- function(type) {
 #' @noRd
 #'
 make_eqn_label <- function(type, label, eqn, eqn_font_size, eqn_col, wrap_width, italic = FALSE) {
-  # Labels arrive from prepare_labels() with single quotes escaped for quoted
-  # Graphviz strings; undo that escaping for HTML-like labels.
-  label <- gsub("\\'", "'", label, fixed = TRUE)
   label_html <- gsub("\n", "<BR/>", escape_html_(label), fixed = TRUE)
   if (italic) {
     label_html <- paste0("<I>", label_html, "</I>")
@@ -341,11 +383,20 @@ plotly_theme <- function(font_family = getOption("sdbuildR.font_family", default
 #' @param defaults Named list of default values for optional parameters.
 #'   Keys should match parameter names (e.g., "main", "xlab", "ylab").
 #'
+#' @param call Environment of the plot method, for the error message. Unknown
+#'   arguments in `dots` (anything other than the defaults, `xlim` and `ylim`)
+#'   are an error, with a suggestion from the method's own arguments.
+#'
 #' @returns List with finalized parameter values, using provided values from dots
 #'   where available, otherwise defaults.
 #' @noRd
 #'
-extract_plot_params <- function(dots, defaults) {
+extract_plot_params <- function(dots, defaults, call = rlang::caller_env()) {
+  check_unknown_args(names(dots) %||% rep("", length(dots)), "plot",
+    valid = names(formals(sys.function(sys.parent()))),
+    allowed = c(names(defaults), "xlim", "ylim"),
+    call = call
+  )
   result <- defaults
 
   for (name in names(defaults)) {
@@ -599,59 +650,6 @@ generate_colors <- function(n_vars, colors = NULL, palette = "Dark 2") {
   generated <- toupper(substr(generated, 1, 7))
 
   generated[seq_len(n_vars)]
-}
-
-
-#' Generate or validate line widths for variables
-#'
-#' Centralize line-width handling: recycle a single value across variables or
-#' validate a custom vector, mirroring \code{\link{generate_colors}}.
-#'
-#' @param n_vars Integer, number of variables needing line widths.
-#' @param line_width Numeric, either a single value applied to all variables or a
-#'   vector with one value per variable, or NULL to use \code{default}.
-#' @param default Numeric, the line width used when \code{line_width} is NULL.
-#'   Defaults to 2 (plotly's default).
-#' @param arg Character, the argument name used in error messages. Defaults to
-#'   "line_width".
-#'
-#' @returns Numeric vector of line widths (length = n_vars).
-#' @noRd
-#'
-generate_line_width <- function(n_vars, line_width = NULL, default = 2,
-                                arg = "line_width") {
-  if (is.null(line_width)) {
-    return(rep(default, n_vars))
-  }
-
-  if (!is.numeric(line_width)) {
-    cli::cli_abort(c(
-      "x" = "Invalid {.arg {arg}} argument.",
-      "i" = "The {.arg {arg}} argument must be {.cls numeric}."
-    ))
-  }
-
-  if (any(line_width <= 0)) {
-    cli::cli_abort(c(
-      "x" = "Invalid {.arg {arg}} argument.",
-      "i" = "All {.arg {arg}} values must be positive."
-    ))
-  }
-
-  # A single value is recycled across all variables.
-  if (length(line_width) == 1) {
-    return(rep(unname(line_width), n_vars))
-  }
-
-  if (length(line_width) < n_vars) {
-    cli::cli_abort(c(
-      "x" = "Insufficient line widths provided.",
-      "i" = "The {.arg {arg}} vector has length {.val {length(line_width)}}, but {.val {n_vars}} variables need line widths.",
-      ">" = "Provide a single value, {.val {n_vars}} values, or omit {.arg {arg}}."
-    ))
-  }
-
-  unname(line_width[seq_len(n_vars)])
 }
 
 

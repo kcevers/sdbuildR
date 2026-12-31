@@ -2,25 +2,6 @@
 
 # Mathematical functions ----
 
-test_that("round_IM() rounds .5 correctly", {
-  expect_equal(round_IM(0.5), 1)
-  expect_equal(round_IM(-0.5), 0)
-  expect_equal(round_IM(1.5), 2)
-  expect_equal(round_IM(2.5), 3)
-})
-
-test_that("round_IM() handles digits parameter", {
-  # Note: round_IM only handles .5 for integer rounding (digits=0)
-  # For other digits, it uses standard round()
-  expect_equal(round_IM(1.234, digits = 2), 1.23)
-  expect_equal(round_IM(2.567, digits = 1), 2.6)
-})
-
-test_that("round_IM() handles integers", {
-  expect_equal(round_IM(1), 1)
-  expect_equal(round_IM(0), 0)
-})
-
 test_that("logit() computes correctly", {
   expect_equal(logit(0.5), 0)
   expect_true(logit(0.9) > 0)
@@ -67,56 +48,7 @@ test_that("rdist() respects probabilities", {
   expect_equal(result, "a")
 })
 
-# Vector/string functions ----
-
-test_that("indexof() finds value in vector", {
-  expect_equal(indexof(c("a", "b", "c"), "b"), 2)
-  expect_equal(indexof(c(1, 2, 3), 1), 1)
-  expect_equal(indexof(c("x", "y", "z"), "z"), 3)
-})
-
-test_that("indexof() returns 0 when not found in vector", {
-  expect_equal(indexof(c("a", "b", "c"), "d"), 0)
-  expect_equal(indexof(c(1, 2, 3), 4), 0)
-})
-
-test_that("indexof() finds substring in string", {
-  expect_equal(indexof("haystack", "hay"), 1)
-  expect_equal(indexof("haystack", "stack"), 4)
-  expect_equal(indexof("haystack", "a"), 2)
-})
-
-test_that("indexof() returns 0 when substring not found", {
-  expect_equal(indexof("haystack", "needle"), 0)
-  expect_equal(indexof("test", "z"), 0)
-})
-
-test_that("length_IM() counts vector elements", {
-  expect_equal(length_IM(c("a", "b", "c")), 3)
-  expect_equal(length_IM(c(1, 2, 3, 4)), 4)
-  expect_equal(length_IM(numeric(0)), 0)
-})
-
-test_that("length_IM() counts string characters", {
-  expect_equal(length_IM("abcdef"), 6)
-  expect_equal(length_IM("test"), 4)
-  expect_equal(length_IM(""), 0)
-  expect_equal(length_IM(NA_character_), NA_integer_)
-})
-
-test_that("contains_IM() checks vector membership", {
-  expect_true(contains_IM(c("a", "b", "c"), "b"))
-  expect_false(contains_IM(c("a", "b", "c"), "d"))
-  expect_true(contains_IM(c(1, 2, 3), 2))
-})
-
-test_that("contains_IM() checks substring in string", {
-  expect_true(contains_IM("haystack", "hay"))
-  expect_true(contains_IM("abcdef", "bc"))
-  expect_false(contains_IM("haystack", "needle"))
-})
-
-# rem(), mod(), %REM%, logistic(), sigmoid(), and nonnegative() values are
+# rem(), mod(), logistic(), sigmoid(), and nonnegative() values are
 # covered more thoroughly in the "Extra tests" sections further below.
 
 # Error message tests ----
@@ -129,7 +61,7 @@ cli::test_that_cli(configs = c("plain", "ansi"), "logistic() validates parameter
 
 # Extra tests for sdbuildR_custom_func.R
 # Covers: ramp(), pulse(), step(), seasonal(), saveat_func(),
-#         rem(), mod(), %REM%, logistic(), sigmoid(), hill(), nonnegative()
+#         rem(), mod(), logistic(), sigmoid(), hill(), nonnegative()
 
 
 # ============================================================================
@@ -163,8 +95,9 @@ test_that("ramp: negative height produces a decreasing ramp", {
   expect_equal(f(10), -6, tolerance = 1e-6)
 })
 
-test_that("ramp: errors when finish < start", {
-  expect_error(ramp(seq(0, 10, 0.1), start = 7, finish = 3, height = 1))
+test_that("ramp: errors when finish is not after start", {
+  expect_error(ramp(seq(0, 10, 0.1), start = 7, finish = 3, height = 1), "must be after")
+  expect_error(ramp(seq(0, 10, 0.1), start = 5, finish = 5, height = 1), "must be after")
 })
 
 test_that("ramp: returns an approxfun (callable function)", {
@@ -239,6 +172,12 @@ test_that("step: equals height at and after start", {
   f <- step(times, start = 5, height = 2)
   expect_equal(f(5), 2, tolerance = 1e-6)
   expect_equal(f(9.9), 2, tolerance = 1e-6)
+})
+
+test_that("step: has its full height when it starts with the simulation", {
+  # It was half of that
+  f <- step(seq(0, 10, by = 0.1), start = 0, height = 4)
+  expect_equal(f(c(0, 5, 10)), c(4, 4, 4))
 })
 
 test_that("step: default height is 1", {
@@ -326,7 +265,7 @@ test_that("saveat_func: new_times with 1 entry gives 1-row data frame", {
 
 
 # ============================================================================
-# rem() / mod() / %REM% — sign-difference semantics
+# rem() / mod() — sign-difference semantics
 # ============================================================================
 
 test_that("rem: sign follows dividend (truncated division)", {
@@ -354,14 +293,6 @@ test_that("rem and mod DISAGREE for negative dividend", {
   expect_equal(mod(-7, 3), 2)
   expect_false(rem(-7, 3) == mod(-7, 3))
 })
-
-test_that("%REM% operator matches rem() exactly", {
-  expect_equal(7L %REM% 3L, rem(7, 3))
-  expect_equal(-7L %REM% 3L, rem(-7, 3))
-  expect_equal(7L %REM% -3L, rem(7, -3))
-  expect_equal(-7L %REM% -3L, rem(-7, -3))
-})
-
 
 # ============================================================================
 # logistic() / sigmoid()
@@ -439,6 +370,10 @@ test_that("nonnegative: clamps negative values to 0", {
   expect_equal(nonnegative(-5), 0)
   expect_equal(nonnegative(-0.1), 0)
   expect_equal(nonnegative(-1e6), 0)
+})
+
+test_that("nonnegative: works on vectors", {
+  expect_equal(nonnegative(c(-1, 2, NA, 0)), c(0, 2, NA, 0))
 })
 
 test_that("nonnegative: passes through non-negative values unchanged", {

@@ -1093,10 +1093,13 @@ To illustrate the impact of aleatory uncertainty in our JD-R model, we substitut
 ```{r}
 sfm <- sfm0 |>
   constant(demand_mean, eqn = .5) |>
-  constant(demand_sigma, eqn = 10) |>
+  constant(demand_sigma, eqn = .1) |>
   constant(exo_demand_rate, eqn = .25) |>
   aux(D_deterministic, eqn = exo_demand_rate * (demand_mean - demands)) |>
-  aux(D_stochastic, eqn = demand_sigma * sqrt(demands) * rnorm(1) * sqrt(dt)) |>
+  # Dividing by sqrt(dt) makes the noise independent of the time step
+  # (Euler-Maruyama): over one day, the noise has standard deviation
+  # demand_sigma * sqrt(demands), whatever dt is.
+  aux(D_stochastic, eqn = demand_sigma * sqrt(demands) * rnorm(1) / sqrt(dt)) |>
   update(exo_demands, eqn = D_deterministic + D_stochastic)
 
 sim <- simulate(sfm, seed = 1)

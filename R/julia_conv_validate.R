@@ -5,7 +5,7 @@
 #' Validate parsed R constructs before R -> Julia conversion
 #' @noRd
 validate_julia_conversion_ast <- function(parsed) {
-  syntax_names <- syntax_julia[["syntax_df"]][["R_first_iter"]]
+  syntax_names <- syntax_julia[["R"]]
   syntax_base_names <- sub(".*::", "", syntax_names)
 
   walk <- function(node, in_index = FALSE) {

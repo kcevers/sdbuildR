@@ -60,6 +60,137 @@
 }
 
 
+#' Convert a captured *name* argument to a character vector
+#'
+#' Like `.expr_to_char()`, but calls other than `c()` are evaluated in `env`:
+#' a call can never be a variable name, so `paste0("k", i)` must mean its
+#' value. Bare symbols are still taken literally (`stock(sfm, prey)`).
+#'
+#' @param expr Expression captured by [rlang::enexpr()].
+#' @param env Environment to evaluate calls in (the user's).
+#' @param arg Argument name, for error messages.
+#' @return Character vector, or NULL.
+#' @noRd
+.name_expr_to_char <- function(expr, env, arg = "name") {
+  if (rlang::is_call(expr, "c")) {
+    return(unlist(lapply(rlang::call_args(expr), .name_expr_to_char,
+      env = env, arg = arg
+    ), use.names = FALSE))
+  }
+  if (rlang::is_call(expr)) {
+    val <- eval(expr, env)
+    if (is.null(val)) {
+      return(NULL)
+    }
+    if (!is.atomic(val) || !(is.character(val) || is.numeric(val))) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must evaluate to a character vector.",
+        "x" = "{.code {rlang::expr_deparse(expr)}} returned an object of class {.cls {class(val)}}."
+      ))
+    }
+    return(as.character(val))
+  }
+  .expr_to_char(expr)
+}
+
+
+#' Look up a user's R object of a given mode, without searching packages
+#'
+#' Walks from `env` up to (and including) the global environment, stopping at
+#' namespaces and base, so that e.g. `letters` or `pi` never count.
+#'
+#' @return The object, or NULL if not found or not of one of `modes`.
+#' @noRd
+.lookup_user_object <- function(nm, env, modes) {
+  e <- env
+  repeat {
+    if (identical(e, emptyenv()) || identical(e, baseenv()) || isNamespace(e)) {
+      return(NULL)
+    }
+    if (exists(nm, envir = e, inherits = FALSE)) {
+      val <- tryCatch(get(nm, envir = e, inherits = FALSE), error = function(err) NULL)
+      ok <- is.atomic(val) && length(val) > 0L && mode(val) %in% modes
+      return(if (ok) val else NULL)
+    }
+    if (identical(e, globalenv())) {
+      return(NULL)
+    }
+    e <- parent.env(e)
+  }
+}
+
+
+#' Find the R object a bare symbol was probably meant to be
+#'
+#' `stock(sfm, nm)` creates a variable called "nm" even if `nm <- "energy"`
+#' exists; `constant(sfm, k, eqn = i)` refers to a model variable `i` even if
+#' `i <- 2` exists. Both are by design (bare names are model names), but when
+#' such an R object exists the user most likely wanted its value.
+#'
+#' @param expr Captured expression; only bare symbols are checked.
+#' @param env The user's environment.
+#' @param skip Names that are known model names (no match).
+#' @param modes Modes of R objects that count.
+#' @returns `NULL`, or a list with the symbol (`nm`) and the object's value
+#'   (`val`), for `.warn_symbol_shadows_object()`.
+#' @noRd
+.symbol_shadows_object <- function(expr, env, skip = character(),
+                                   modes = "character") {
+  if (!rlang::is_symbol(expr)) {
+    return(NULL)
+  }
+  nm <- rlang::as_name(expr)
+  if (nm %in% skip) {
+    return(NULL)
+  }
+  val <- .lookup_user_object(nm, env, modes)
+  if (is.null(val)) {
+    return(NULL)
+  }
+  list(nm = nm, val = val)
+}
+
+
+#' Warn that a bare symbol was probably meant to be an R object
+#'
+#' @param shadow Result of `.symbol_shadows_object()`; no warning if `NULL`.
+#' @param arg `"name"` or `"eqn"`.
+#' @param name,type Name (after cleaning) and type of the new variable, for
+#'   `arg = "name"`. Give this warning once the variable exists.
+#' @returns `NULL`, invisibly.
+#' @noRd
+.warn_symbol_shadows_object <- function(shadow, arg, name = NULL, type = NULL) {
+  if (is.null(shadow)) {
+    return(invisible(NULL))
+  }
+  nm <- shadow[["nm"]]
+  val <- shadow[["val"]]
+  shown <- if (length(val) > 3L) c(utils::head(val, 3L), "...") else val
+  object_line <- "There is also an R object {.code {nm}} in your environment with value {.val {shown}}."
+
+  if (arg == "name") {
+    type_label <- .type_label(type)
+    meant <- if (length(val) == 1L) {
+      "In case you meant to name the {type_label} {.code {val}}, use {.code !!{nm}} instead of {.code {nm}}."
+    } else {
+      "In case you meant to use its values as names, use {.code !!{nm}} instead of {.code {nm}}."
+    }
+    cli::cli_warn(c(
+      "!" = "A new {type_label} called {.code {name}} was created.",
+      "i" = object_line,
+      ">" = meant
+    ))
+  } else {
+    cli::cli_warn(c(
+      "!" = "{.code eqn = {nm}} refers to a variable {.val {nm}}, which does not exist in the model (yet).",
+      "i" = object_line,
+      ">" = "In case you meant to use its value, write {.code eqn = !!{nm}} instead of {.code eqn = {nm}}."
+    ))
+  }
+  invisible(NULL)
+}
+
+
 # ==============================================================================
 # GUARD: detect accidental double-passing of stockflow object as variable name
 # ==============================================================================
@@ -176,28 +307,14 @@
 #' @noRd
 .validate_func_eqn <- function(eqn, name) {
   for (j in seq_along(eqn)) {
-    if (grepl("^\\s*function\\s*\\(", eqn[j])) {
-      func_match <- regmatches(eqn[j], regexpr("function\\s*\\(([^)]*)", eqn[j]))
-      if (length(func_match) > 0) {
-        arg_str <- sub("^function\\s*\\(", "", func_match)
-        if (nzchar(arg_str)) {
-          func_args <- parse_args(arg_str)
-          has_default <- grepl("=", func_args)
-          if (any(has_default)) {
-            default_positions <- which(has_default)
-            if (max(default_positions) != length(func_args) ||
-              any(diff(default_positions) > 1)) {
-              cli::cli_abort(
-                c(
-                  "x" = "All arguments with defaults have to be placed at the end of the function arguments.",
-                  ">" = "Change the function definition of {.val {name[j]}}."
-                ),
-                call. = FALSE
-              )
-            }
-          }
-        }
-      }
+    func <- parse(text = eqn[j], keep.source = FALSE)
+    if (length(func) != 1L || !rlang::is_call(func[[1L]], "function")) next
+    has_default <- !vapply(as.list(func[[1L]][[2L]]), rlang::is_missing, logical(1))
+    if (is.unsorted(has_default)) {
+      cli::cli_abort(c(
+        "x" = "All arguments with defaults have to be placed at the end of the function arguments.",
+        ">" = "Change the function definition of {.val {name[j]}}."
+      ))
     }
   }
   invisible()
@@ -328,7 +445,7 @@
   }
 
   if (!is.null(to) && !is.null(from)) {
-    if (any(to %in% from)) {
+    if (any(to == from & nzchar(to))) {
       cli::cli_abort(c(
         "Invalid flow connections.",
         "x" = "A flow cannot have the same stock as both source and target."
@@ -364,7 +481,7 @@
 .validate_pts_arg <- function(pts, arg_name, name) {
   if (length(name) == 1) {
     # Single lookup: accept vector or list (unlist if list)
-    p <- if (is.list(pts)) unlist(pts) else pts
+    p <- if (is.list(pts)) unlist(pts, use.names = FALSE) else pts
     list(.validate_lookup_points(p, arg_name))
   } else {
     # Multiple lookups: require list of length(name)
@@ -403,15 +520,17 @@
 
 
 .validate_extrapolation_arg <- function(extrapolation) {
-  extrapolation <- tolower(extrapolation)
-  if (!all(extrapolation %in% c("nearest", "na"))) {
+  # Any capitalisation is accepted; the code generation expects these spellings
+  spelling <- c(nearest = "nearest", na = "NA")
+  key <- tolower(extrapolation)
+  if (!all(key %in% names(spelling))) {
     cli::cli_abort(c(
       "Invalid {.arg extrapolation} value.",
       "x" = "The {.arg extrapolation} must be {.code 'nearest'} or {.code 'NA'}.",
       "i" = "Received: {.code {extrapolation}}."
     ))
   }
-  extrapolation
+  unname(spelling[key])
 }
 
 
@@ -489,18 +608,6 @@
 }
 
 
-.validate_non_negative_arg <- function(non_negative) {
-  if (!is.null(non_negative)) {
-    if (!all(is.logical(non_negative))) {
-      cli::cli_abort(c(
-        "Invalid {.arg non_negative} argument.",
-        "x" = "The {.arg non_negative} must be {.cls logical}."
-      ))
-    }
-  }
-  non_negative
-}
-
 .validate_doc_arg <- function(doc) {
   if (!is.null(doc)) {
     if (!inherits(doc, "character")) {
@@ -553,6 +660,13 @@
     if (any(!is.na(idx))) {
       object[["variables"]][which(!is.na(idx)), col] <- new_name[stats::na.omit(idx)]
     }
+  }
+
+  # Keep sim_settings(vars = ...) consistent
+  sim_vars <- object[["sim_settings"]][["vars"]]
+  idx <- match(sim_vars, old_name)
+  if (any(!is.na(idx))) {
+    object[["sim_settings"]][["vars"]][!is.na(idx)] <- new_name[stats::na.omit(idx)]
   }
 
   # Update unit test references
@@ -613,7 +727,7 @@
 #' @noRd
 update_variable_row <- function(object, type, name,
                                 eqn, label, doc,
-                                non_negative, to, from,
+                                to, from,
                                 xpts, ypts, source,
                                 interpolation, extrapolation) {
   # Identify which arguments were passed
@@ -632,7 +746,6 @@ update_variable_row <- function(object, type, name,
   }
   if ("label" %in% passed_arg) object[["variables"]][idx_var, "label"] <- label
   if ("doc" %in% passed_arg) object[["variables"]][idx_var, "doc"] <- doc
-  if ("non_negative" %in% passed_arg) object[["variables"]][idx_var, "non_negative"] <- non_negative
 
   # Update flow properties
   if ("to" %in% passed_arg && type == "flow") {
@@ -710,10 +823,7 @@ update_variable_row <- function(object, type, name,
 stock <- function(object, name,
                   eqn = 0,
                   label = name,
-                  doc = "",
-                  non_negative = FALSE
-                  # inflow, outflow
-) {
+                  doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -752,8 +862,7 @@ flow <- function(object, name,
                  to = NULL,
                  from = NULL,
                  label = name,
-                 doc = "",
-                 non_negative = FALSE) {
+                 doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -788,8 +897,7 @@ flow <- function(object, name,
 constant <- function(object, name,
                      eqn = 0,
                      label = name,
-                     doc = "",
-                     non_negative = FALSE) {
+                     doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -825,8 +933,7 @@ constant <- function(object, name,
 auxiliary <- function(object, name,
                       eqn = 0,
                       label = name,
-                      doc = "",
-                      non_negative = FALSE) {
+                      doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -918,8 +1025,7 @@ lookup <- function(object, name,
                    interpolation = "linear",
                    extrapolation = "nearest",
                    label = name,
-                   doc = "",
-                   non_negative = FALSE) {
+                   doc = "") {
   # Capture passed arguments
   cl <- match.call()
 
@@ -934,7 +1040,7 @@ lookup <- function(object, name,
 
 .validate_build_args <- function(name, type, label, eqn, to, from,
                                  xpts, ypts, source, interpolation, extrapolation,
-                                 non_negative, doc) {
+                                 doc) {
   # Only validate arguments that were passed
   passed_arg <- names(match.call())[-1] # Exclude function name
   out <- list()
@@ -985,11 +1091,6 @@ lookup <- function(object, name,
   }
   if ("source" %in% passed_arg) {
     out$source <- .validate_source_arg(source)
-  }
-
-  # Validate non_negative
-  if ("non_negative" %in% passed_arg) {
-    out$non_negative <- .validate_non_negative_arg(non_negative)
   }
 
   # Validate doc
@@ -1051,21 +1152,21 @@ lookup <- function(object, name,
 #'
 #' Add or change variables in a stock-and-flow model. Variables may be stocks, flows, constants, auxiliaries, or graphical functions. When creating new variables, only "name", "type", and "eqn" (initial value for stocks) are required. When modifying existing variables, only "name" is required to identify the variable to modify, and any other properties can be updated by including the corresponding arguments.
 #'
-#' @section Stocks: Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows.
+#' @section Stocks: Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows. The equation of a stock is its initial value, which can depend on any other variable.
 #'
-#' The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 #'
 #' @section Flows: Flows move material and information through the system. Stocks can only decrease or increase through flows. A flow must flow from and/or flow to a stock. If a flow is not flowing from a stock, the source of the flow is outside of the model boundary. Similarly, if a flow is not flowing to a stock, the destination of the flow is outside the model boundary. Flows are defined in units of material or information moved over time, such as birth rates, revenue, and sales.
 #'
-#' The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label" and "doc".
 #'
-#' @section Constants: Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They can depend only on other constants.
+#' @section Constants: Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They are computed once, at the start of the simulation. They can depend on any other variable, of which they use the value at the start.
 #'
-#' The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 #'
 #' @section Auxiliaries: Auxiliaries are dynamic variables that change over time. They are used for intermediate calculations in the system, and can depend on other flows, auxiliaries, constants, and stocks.
 #'
-#' The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+#' The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 #'
 #' @section Graphical functions: Graphical functions, also known as table or lookup functions, are interpolation functions used to define the desired output (y) for a specified input (x). They are defined by a set of x- and y-domain points, which are used to create a piecewise linear function. The interpolation method defines the behavior of the graphical function between x-points ("constant" to return the value of the previous x-point, "linear" to linearly interpolate between defined x-points), and the extrapolation method defines the behavior outside of the x-points ("NA" to return NA values outside of defined x-points, "nearest" to return the value of the closest x-point).
 #'
@@ -1089,7 +1190,7 @@ lookup <- function(object, name,
 #' stock(sfm, !!my_name, eqn = 100)
 #' ```
 #'
-#' The `label`, `doc`,  `non_negative`, `xpts`, `ypts`,
+#' The `label`, `doc`, `xpts`, `ypts`,
 #' `interpolation`, and `extrapolation` arguments are not affected by NSE
 #' and are evaluated normally.
 #'
@@ -1100,7 +1201,6 @@ lookup <- function(object, name,
 #' @param eqn Equation (or initial value in the case of stocks). Accepts a bare expression (e.g., `a * b + 1`), a string (`"a * b + 1"`), or a numeric value. Use `!!` to inject from a variable. Defaults to `0`.
 #' @param to Target of flow. Accepts a bare symbol or string. Must be a stock in the model. Defaults to `NULL` to indicate no target.
 #' @param from Source of flow. Accepts a bare symbol or string. Must be a stock in the model. Defaults to `NULL` to indicate no source.
-#' @param non_negative If TRUE, variable is enforced to be non-negative (i.e., strictly 0 or positive). Defaults to `FALSE`.
 #' @param xpts Only for graphical functions: vector of x-domain points. Must be of the same length as ypts.
 #' @param ypts Only for graphical functions: vector of y-domain points. Must be of the same length as xpts.
 #' @param source Only for graphical functions: name of the variable which will serve as the input to the graphical function. Accepts a bare symbol or string. Defaults to `NULL`.
@@ -1116,11 +1216,23 @@ lookup <- function(object, name,
 #' - Auxiliaries require: 'eqn'
 #' - Graphical functions require: 'xpts', 'ypts'
 #'
-#' Optional columns for all types: 'label', 'doc', 'non_negative'
+#' Optional columns for all types: 'label', 'doc'
 #' Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
 #'
+#' 'xpts' and 'ypts' are list columns with a numeric vector for each row, or text such as "0, 5, 10".
+#'
 #' Columns not applicable to a variable type should be set to NA. See Examples for a complete demonstration.
-#' @param ... Additional arguments (currently unused).
+#' @param ... Not used; must be empty. All arguments after `type` must be named,
+#'   so that a misspelled argument (e.g. `eqm = 1`) is an error instead of being
+#'   ignored.
+#'
+#' @section Names and programmatic use:
+#' Bare names are taken literally: `stock(sfm, prey)` creates a variable called
+#' `prey`. Calls are evaluated, so `constant(sfm, paste0("k", i), eqn = 1)`
+#' creates `k1`, `k2`, ... in a loop. To use the value of an R object as a name or
+#' equation, inject it with `!!`: `stock(sfm, !!nm)`, `constant(sfm, k, eqn = !!i)`.
+#' A warning is given when a bare name is ambiguous, i.e. when an R object with
+#' that name exists but no model variable does.
 #'
 #' @returns A stock-and-flow model object of class [`stockflow`][stockflow]
 #' @seealso [stockflow()] to initialize a model, [`simulate()`][simulate.stockflow()] to simulate a model, and [summary()] to run model diagnostics. Variable-specific helper functions [stock()], [flow()], [constant()], [aux()], and [lookup()] are also available as wrappers around update() that set the "type" argument for convenience. Further helper functions for modifying models are [change_name()] to rename a variable, [change_type()] to change a variable's type, and [discard()] to remove a variable.
@@ -1185,9 +1297,8 @@ lookup <- function(object, name,
 #' # Modify a variable - note that we no longer need to specify type
 #' sfm <- update(sfm, delta, eqn = .03, label = "DELTA")
 #'
-#' # To add and/or modify variables more quickly, pass a data.frame.
-#' # The data.frame is processed per row.
-#' # For instance, to create a logistic population growth model:
+#' # To add and/or modify variables more quickly, pass a data.frame with a row
+#' # for each variable. For instance, to create a logistic population growth model:
 #' df <- data.frame(
 #'   type = c("stock", "flow", "flow", "constant", "constant"),
 #'   name = c("X", "inflow", "outflow", "r", "K"),
@@ -1214,21 +1325,27 @@ lookup <- function(object, name,
 #' sfm <- constant(sfm, "growth", eqn = 0.2)
 #'
 update.stockflow <- function(object, name, type = NULL,
+                             ...,
                              eqn = 0,
                              label = name,
                              doc = "",
                              to = NULL, from = NULL,
-                             non_negative = FALSE,
                              xpts = NULL, ypts = NULL,
                              source = NULL,
                              interpolation = "linear",
                              extrapolation = "nearest",
-                             df = NULL, ...) {
+                             df = NULL) {
   # Basic checks
   if (missing(object)) {
     missing_arg("object")
   }
   check_stockflow(object)
+
+  # Arguments after `type` must be named; anything in `...` is a typo or a
+  # positional argument that would otherwise be ignored.
+  check_unknown_args(...names() %||% rep("", ...length()), "update",
+    valid = names(formals(update.stockflow))
+  )
 
   # Handle data frame input
   if (!is.null(df)) {
@@ -1244,13 +1361,34 @@ update.stockflow <- function(object, name, type = NULL,
   # --- NSE: capture and deparse expressions before evaluation ----------------
   # Allows bare symbols and expressions: update(object, pop, eqn = a * b)
   # Use !! for injection from variables: update(object, !!my_name, "stock")
+  # Name arguments that are calls (e.g. paste0("k", i)) are evaluated: a call
+  # can never be a variable name.
+  env <- rlang::caller_env()
   name_expr <- rlang::enexpr(name)
-  .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
-  if (!missing(eqn)) eqn <- .expr_to_char(rlang::enexpr(eqn))
-  if (!missing(to)) to <- .expr_to_char(rlang::enexpr(to))
-  if (!missing(from)) from <- .expr_to_char(rlang::enexpr(from))
-  if (!missing(source)) source <- .expr_to_char(rlang::enexpr(source))
+  .check_name_not_stockflow(name_expr, env)
+  name <- .name_expr_to_char(name_expr, env)
+  if (!missing(eqn)) {
+    eqn_expr <- rlang::enexpr(eqn)
+    eqn <- .expr_to_char(eqn_expr)
+  }
+  if (!missing(to)) to <- .name_expr_to_char(rlang::enexpr(to), env)
+  if (!missing(from)) from <- .name_expr_to_char(rlang::enexpr(from), env)
+  if (!missing(source)) source <- .name_expr_to_char(rlang::enexpr(source), env)
+
+  # Warn when a bare symbol is probably meant to be an R object (Reviewer: the
+  # symbol `nm` silently became a variable called "nm"). The warning about the
+  # name reports the new variable, so it is given once that variable exists.
+  var_names_before <- object[["variables"]][["name"]]
+  name_shadow <- .symbol_shadows_object(name_expr, env,
+    skip = var_names_before, modes = "character"
+  )
+  if (!missing(eqn)) {
+    eqn_shadow <- .symbol_shadows_object(eqn_expr, env,
+      skip = c(var_names_before, name, "t", "dt", "pi", "TRUE", "FALSE", "T", "F", "Inf", "NaN", "NA"),
+      modes = c("numeric", "character", "logical")
+    )
+    .warn_symbol_shadows_object(eqn_shadow, arg = "eqn")
+  }
 
   passed_arg <- setdiff(names(match.call()[-1]), c("object", "df"))
   args <- mget(passed_arg)
@@ -1407,18 +1545,18 @@ update.stockflow <- function(object, name, type = NULL,
     object <- invalidate_assemble(object, "funcs")
     object <- sanitize_stockflow(object)
     validate_stockflow(object)
+    .warn_symbol_shadows_object(name_shadow, "name", args[["name"]], args[["type"]])
     return(object)
   }
 
-  # Prepare model for assembly/simulation
+  # Prepare model for assembly/simulation. The code itself is generated when the
+  # model is run (see pre_assemble_components()).
   object <- .prepare_model_for_assembly(object,
     modified_names = name,
     sanitize = TRUE
   )
 
-  # Pre-assemble components (deferrable; see maybe_pre_assemble)
-  object <- maybe_pre_assemble(object)
-
+  .warn_symbol_shadows_object(name_shadow, "name", args[["name"]], args[["type"]])
   object
 }
 
@@ -1464,16 +1602,29 @@ add_from_df <- function(object, df) {
     ))
   }
 
-  # Add each row by calling update.stockflow
-  for (i in seq_len(nrow(df))) {
-    arg <- as.list(df[i, ])
-    arg <- arg[!is.na(arg)]
+  columns <- lapply(df, function(x) if (is.factor(x)) as.character(x) else x)
+  type <- as.character(columns[["type"]])
+  if (any(is.na(type) | trimws(type) == "")) {
+    cli::cli_abort(c("x" = "Every row of {.arg df} needs a {.arg type}."))
+  }
+  type <- columns[["type"]] <- .validate_type_arg(type)
 
-    # Only keep appropriate properties for this type
-    arg <- arg[names(arg) %in% prop[[arg[["type"]]]]]
+  # Which rows give each property: it is not NA, and variables of that type have it
+  given <- lapply(stats::setNames(nm = names(columns)), function(col) {
+    has_prop <- vapply(prop[type], function(x) col %in% x, logical(1))
+    has_prop & lengths(columns[[col]]) > 0 & !is.na(columns[[col]])
+  })
 
-    arg[["object"]] <- object
-    object <- do.call(update.stockflow, arg)
+  # Call update.stockflow once for all rows of a type that give the same properties. If
+  # a variable has several rows, the later ones change what the first one added.
+  turn <- stats::ave(seq_len(nrow(df)), columns[["name"]], FUN = seq_along)
+  group <- do.call(paste, c(list(turn, type), unname(given)))
+  for (rows in split(seq_len(nrow(df)), factor(group, unique(group[order(turn)])))) {
+    arg <- columns[vapply(given, `[`, logical(1), rows[1])]
+    arg <- lapply(arg, `[`, rows)
+    pts <- intersect(names(arg), c("xpts", "ypts"))
+    arg[pts] <- lapply(arg[pts], as.list)
+    object <- do.call(update.stockflow, c(list(object = object), arg))
   }
 
   object <- sanitize_stockflow(object)
@@ -1522,8 +1673,8 @@ change_name <- function(object, name, new_name) {
   # NSE: allow bare symbols, e.g., change_name(object, old, new_name = new)
   name_expr <- rlang::enexpr(name)
   .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
-  new_name <- .expr_to_char(rlang::enexpr(new_name))
+  name <- .name_expr_to_char(name_expr, rlang::caller_env())
+  new_name <- .name_expr_to_char(rlang::enexpr(new_name), rlang::caller_env(), arg = "new_name")
 
   new_name <- .validate_name_arg(new_name, arg_name = "new_name")
 
@@ -1612,8 +1763,8 @@ change_type <- function(object, name, new_type) {
   # NSE: allow bare symbols, e.g., change_type(object, delta, new_type = aux)
   name_expr <- rlang::enexpr(name)
   .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
-  new_type <- .expr_to_char(rlang::enexpr(new_type))
+  name <- .name_expr_to_char(name_expr, rlang::caller_env())
+  new_type <- .name_expr_to_char(rlang::enexpr(new_type), rlang::caller_env(), arg = "new_type")
 
   new_type <- .validate_type_arg(new_type, arg_name = "new_type")
 
@@ -1744,7 +1895,7 @@ discard <- function(object, name, remove_references = c("to", "from", "source", 
   # NSE: allow bare symbols, e.g., discard(object, population)
   name_expr <- rlang::enexpr(name)
   .check_name_not_stockflow(name_expr, rlang::caller_env())
-  name <- .expr_to_char(name_expr)
+  name <- .name_expr_to_char(name_expr, rlang::caller_env())
 
   # Determine if names are variables
   check_var_existence(name, object[["variables"]][["name"]])

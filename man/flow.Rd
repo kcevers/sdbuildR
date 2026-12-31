@@ -4,16 +4,7 @@
 \alias{flow}
 \title{Add or modify flows}
 \usage{
-flow(
-  object,
-  name,
-  eqn = 0,
-  to = NULL,
-  from = NULL,
-  label = name,
-  doc = "",
-  non_negative = FALSE
-)
+flow(object, name, eqn = 0, to = NULL, from = NULL, label = name, doc = "")
 }
 \arguments{
 \item{object}{Stock-and-flow model, object of class \code{\link{stockflow}}.}
@@ -29,8 +20,6 @@ flow(
 \item{label}{Name of variable used for plotting. Defaults to the same as name.}
 
 \item{doc}{Description of variable. Defaults to \code{""} (no description).}
-
-\item{non_negative}{If TRUE, variable is enforced to be non-negative (i.e., strictly 0 or positive). Defaults to \code{FALSE}.}
 }
 \value{
 A stock-and-flow model object of class \code{\link{stockflow}}

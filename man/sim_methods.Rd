@@ -21,6 +21,11 @@ with no arguments.
 \description{
 Translate between deSolve and DifferentialEquations.jl solver names, or validate that a given solver name is recognized in either language. This is used internally to allow users to specify familiar R solvers when using Julia for simulation, and to provide warnings when an exact equivalent is not available.
 }
+\details{
+Solvers for stiff models (e.g. \code{"lsode"}, \code{"bdf"}, \code{"radau"} and the \code{"irk"}
+methods) are only supported in R. In Julia they are replaced by \code{"Tsit5()"},
+with a warning.
+}
 \examples{
 # List supported solvers
 sim_methods()

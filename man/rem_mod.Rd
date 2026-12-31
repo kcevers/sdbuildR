@@ -3,14 +3,11 @@
 \name{rem}
 \alias{rem}
 \alias{mod}
-\alias{\%REM\%}
 \title{Remainder and modulus}
 \usage{
 rem(a, b)
 
 mod(a, b)
-
-a \%REM\% b
 }
 \arguments{
 \item{a}{Dividend}
@@ -43,8 +40,5 @@ a <- -7
 b <- -3
 rem(a, b)
 mod(a, b)
-
-# Alternative way of computing the remainder:
-a \%REM\% b
 }
 \concept{convenience}

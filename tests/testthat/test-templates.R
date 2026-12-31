@@ -114,6 +114,32 @@ test_that("bank_account: the single stock strictly increases over time", {
   expect_true(all(diff(wide[[stock_name]]) > 0))
 })
 
+test_that("predator_prey: cycles do not grow or shrink", {
+  skip_on_cran()
+  sim <- simulate(sim_settings(templates("predator_prey"), stop = 200))
+  prey <- as.data.frame(sim, direction = "wide")[["prey"]]
+  peaks <- prey[which(diff(sign(diff(prey))) == -2) + 1]
+  expect_gt(length(peaks), 10)
+  expect_equal(peaks, rep(50, length(peaks)), tolerance = 1e-3)
+})
+
+test_that("all templates have a caption and only finite values", {
+  skip_on_cran()
+  for (e in template_registry()) {
+    sfm <- templates(e$name, version = e$version)
+    expect_false(sfm$meta$caption == formals(meta)$caption, info = e$name)
+    wide <- as.data.frame(simulate(sfm, only_stocks = FALSE, seed = 1), direction = "wide")
+    expect_true(all(is.finite(as.matrix(wide))), info = e$name)
+  }
+})
+
+test_that("queue: satisfaction is the share of people leaving who were served", {
+  skip_on_cran()
+  wide <- as.data.frame(simulate(templates("queue"), only_stocks = FALSE), direction = "wide")
+  expect_equal(wide$satisfaction[1], 1)
+  expect_equal(wide$satisfaction[-1], with(wide[-1, ], service / (service + leave)))
+})
+
 test_that("predator_prey: both stocks remain non-negative throughout simulation", {
   skip_on_cran()
   sfm <- sim_settings(templates("predator_prey"), stop = 50, dt = 0.01)

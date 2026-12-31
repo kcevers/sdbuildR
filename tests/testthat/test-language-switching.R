@@ -1,14 +1,18 @@
+# How the love of Romeo and of Juliet changes with that of the other
+romeo_juliet <- function() {
+  stockflow() |>
+    sim_settings(stop = 10, dt = 0.1) |>
+    constant(c(a, b), eqn = c(-0.5, 0.8)) |>
+    stock(c(Romeo, Juliet), eqn = c(10, -5)) |>
+    flow(Change_in_Romeo, eqn = a * Juliet, to = Romeo) |>
+    flow(Change_in_Juliet, eqn = b * Romeo, to = Juliet)
+}
+
 test_that("stocks change over time in Julia", {
-  skip_if_no_internet()
   skip_if_julia_not_ready()
 
-  # Import Romeo-Juliet model
-  sfm <- suppressWarnings(import_insightmaker(
-    url = "https://insightmaker.com/insight/43tz1nvUgbIiIOGSGtzIzj/Romeo-Juliet"
-  ))
-
   # Switch to Julia
-  sfm <- sim_settings(sfm, language = "Julia", stop = 10)
+  sfm <- sim_settings(romeo_juliet(), language = "Julia")
 
   # Check sum_eqn is NOT "0.0"
   stocks <- sfm$variables[sfm$variables$type == "stock", ]
@@ -28,28 +32,19 @@ test_that("stocks change over time in Julia", {
 
 test_that("switching Julia -> R works", {
   skip_if_julia_not_ready()
-  skip_if_no_internet()
-
-  sfm <- suppressWarnings(import_insightmaker(
-    url = "https://insightmaker.com/insight/43tz1nvUgbIiIOGSGtzIzj/Romeo-Juliet"
-  ))
 
   # Start with Julia
-  sfm <- sim_settings(sfm, language = "Julia", stop = 10)
+  sfm <- sim_settings(romeo_juliet(), language = "Julia")
   sim1 <- simulate(sfm)
   expect_s3_class(sim1, "simulate_stockflow")
 
   # Switch to R - should NOT crash
-  expect_no_error({
-    sfm <- sim_settings(sfm, language = "R")
-    sim2 <- simulate(sfm)
-  })
-
+  sfm <- sim_settings(sfm, language = "R")
+  sim2 <- simulate(sfm)
   expect_s3_class(sim2, "simulate_stockflow")
 
-  # Both should produce results
-  expect_gt(nrow(sim1$df), 0)
-  expect_gt(nrow(sim2$df), 0)
+  # With the same results
+  expect_equal(sim2$df, sim1$df, tolerance = 1e-6)
 })
 
 test_that("multiple language switches maintain integrity", {

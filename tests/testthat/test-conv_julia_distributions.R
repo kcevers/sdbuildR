@@ -1,272 +1,85 @@
-# Tests for conv_julia_distributions.R
-# Covers: conv_distribution_julia(), conv_seq_julia(), conv_sample_julia()
-# These internal helpers are accessible via devtools::load_all()
+# Tests for conv_julia_distributions.R: distributions, seq() and sample()
+# test-custom_func-julia.R compares their values in Julia with R's
+
+conv <- function(eqn) convert_eqn_ast_julia(eqn, c("x", "n", "p"))
 
 
-# ============================================================================
-# conv_distribution_julia()
-# ============================================================================
-
-test_that("conv_distribution_julia: rnorm(10) → rand(Normal(...), 10)", {
-  result <- conv_distribution_julia(
-    arg          = c("10", "0.0", "1.0"),
-    R_func       = "rnorm",
-    julia_func   = "rand",
-    distribution = "Normal"
-  )
-  expect_equal(result, "rand(Normal(0.0, 1.0), 10)")
+test_that("random numbers are drawn from Julia's distributions", {
+  # One number is a number, several are a vector
+  expect_equal(conv("rnorm(1)"), "rand(Distributions.Normal(0.0, 1.0))")
+  expect_equal(conv("rnorm(10)"), "rand(Distributions.Normal(0.0, 1.0), 10)")
+  expect_equal(conv("runif(n, 2, x)"), "rand(Distributions.Uniform(2.0, x), trunc(Int, n))")
+  expect_equal(conv("rmultinom(1, 5, p)"), "rand(Distributions.Multinomial(5, p))")
 })
 
-test_that("conv_distribution_julia: runif(5) → rand(Uniform(...), 5)", {
-  result <- conv_distribution_julia(
-    arg          = c("5", "0.0", "1.0"),
-    R_func       = "runif",
-    julia_func   = "rand",
-    distribution = "Uniform"
-  )
-  expect_equal(result, "rand(Uniform(0.0, 1.0), 5)")
+test_that("a distribution is evaluated at the value in the equation", {
+  # pnorm(0.5) was computed at 0
+  expect_equal(conv("pnorm(0.5)"), "Distributions.cdf.(Distributions.Normal(0.0, 1.0), 0.5)")
+  expect_equal(conv("dnorm(x, 1, 2)"), "Distributions.pdf.(Distributions.Normal(1.0, 2.0), x)")
+  expect_equal(conv("qnorm(x, sd = 2)"), "Distributions.quantile.(Distributions.Normal(0.0, 2.0), x)")
 })
 
-test_that("conv_distribution_julia: n=1 omits size argument for rand", {
-  result <- conv_distribution_julia(
-    arg          = c("1", "0.0", "1.0"),
-    R_func       = "rnorm",
-    julia_func   = "rand",
-    distribution = "Normal"
-  )
-  expect_equal(result, "rand(Normal(0.0, 1.0))")
-  expect_false(grepl(",\\s*1\\)", result))
+test_that("logarithms and the upper tail have their own functions in Julia", {
+  expect_match(conv("dnorm(x, log = TRUE)"), "^Distributions.logpdf.\\(")
+  expect_match(conv("pnorm(x, log.p = TRUE)"), "^Distributions.logcdf.\\(")
+  expect_match(conv("pnorm(x, lower.tail = FALSE)"), "^Distributions.ccdf.\\(")
+  expect_match(conv("pnorm(x, lower.tail = FALSE, log.p = TRUE)"), "^Distributions.logccdf.\\(")
+  expect_match(conv("qnorm(x, lower.tail = FALSE)"), "^Distributions.cquantile.\\(")
+  expect_match(conv("qnorm(x, log.p = TRUE)"), "^Distributions.invlogcdf.\\(")
+  expect_match(conv("qnorm(x, lower.tail = FALSE, log.p = TRUE)"), "^Distributions.invlogccdf.\\(")
+  expect_error(conv("pnorm(x, lower.tail = n)"), "`lower.tail` of `pnorm\\(\\)` must be TRUE or FALSE")
 })
 
-test_that("conv_distribution_julia: n=1 does NOT omit size for non-rand funcs", {
-  result <- conv_distribution_julia(
-    arg          = c("1", "0.5"),
-    R_func       = "qnorm",
-    julia_func   = "Distributions.quantile.",
-    distribution = "Normal"
-  )
-  # For quantile function, n=1 should not trigger the size-omission rule
-  expect_false(identical(result, "Distributions.quantile.(Normal(0.5))"))
+test_that("parameters are those of Julia's distributions", {
+  # The scale instead of the rate
+  expect_equal(conv("rexp(1, 4)"), "rand(Distributions.Exponential(1 / (4.0)))")
+  expect_equal(conv("rgamma(1, 2, 4)"), "rand(Distributions.Gamma(2.0, 1 / (4.0)))")
+  expect_equal(conv("rgamma(1, 2, rate = x)"), "rand(Distributions.Gamma(2.0, 1 / (x)))")
+  expect_equal(conv("rgamma(1, 2, scale = x)"), "rand(Distributions.Gamma(2.0, x))")
+
+  # The mean instead of the probability
+  expect_equal(conv("rnbinom(1, 3, 0.5)"), "rand(Distributions.NegativeBinomial(3.0, 0.5))")
+  expect_equal(conv("rnbinom(1, 3, mu = x)"), "rand(Distributions.NegativeBinomial(3.0, (3.0) ./ ((3.0) .+ (x))))")
+  expect_error(conv("rnbinom(1, 3)"), "either the argument `prob` or `mu`")
+
+  # Optional in R
+  expect_equal(conv("pt(x, 5)"), "Distributions.cdf.(Distributions.TDist(5.0), x)")
+  expect_equal(conv("dchisq(x, 3, ncp = 0)"), "Distributions.pdf.(Distributions.Chisq(3.0), x)")
+  expect_error(conv("pt(x, 5, ncp = 1)"), "`ncp` of `pt\\(\\)` is not supported")
 })
 
-test_that("conv_distribution_julia: non-integer first argument throws an error", {
-  expect_error(
-    conv_distribution_julia(
-      arg          = c("abc", "0.0", "1.0"),
-      R_func       = "rnorm",
-      julia_func   = "rand",
-      distribution = "Normal"
-    )
-  )
+test_that("seq() becomes a range", {
+  expect_equal(conv("seq(0, 10, by = 2)"), "range(0.0, 10.0, step=2.0)")
+  expect_equal(conv("seq(0, 1, length.out = 5)"), "range(0.0, 1.0, ceil(Int, 5.0))")
+  expect_equal(conv("seq(0, 1, along.with = x)"), "range(0.0, 1.0, length(x))")
+  expect_equal(conv("seq(by = 2, length.out = 3)"), "range(; start=1.0, step=2.0, length=ceil(Int, 3.0))")
+  expect_equal(conv("seq(to = 9, length.out = 3)"), "range(; stop=9.0, step=1.0, length=ceil(Int, 3.0))")
+
+  # A single number is the end, and R counts down if needed
+  expect_equal(conv("seq(5)"), "range(1.0, 5.0, step=1.0)")
+  expect_equal(conv("seq(5, 1)"), "range(5.0, 1.0, step=-1.0)")
+  expect_equal(conv("seq(1, n)"), "range(1.0, n, step=(1.0 <= n ? 1.0 : -1.0))")
+
+  # Julia does not take a length of 1 for two different values
+  expect_equal(conv("seq(3, 7, length.out = 1)"), "3.0")
 })
 
-
-# ---------------------------------------------------------------------------
-# rate -> scale reparameterization (Exponential, Gamma)
-# R parameterizes these by `rate`; Julia's Distributions use `scale = 1/rate`.
-# The real conversion path passes a *named* argument list (from sort_args()).
-# ---------------------------------------------------------------------------
-
-test_that("reparam_rate_distribution: Exponential inverts rate to scale", {
-  out <- reparam_rate_distribution(
-    arg          = list(n = "10", rate = "4.0"),
-    distribution = "Distributions.Exponential"
-  )
-  expect_equal(out, list(n = "10", rate = "1 / (4.0)"))
+test_that("seq_along() and seq_len() give whole numbers, which can be positions", {
+  expect_equal(conv("seq_along(x)"), "range(1, length(x))")
+  expect_equal(conv("seq_len(5)"), "range(1, 5)")
+  expect_equal(conv("seq_len(n)"), "range(1, trunc(Int, n))")
 })
 
-test_that("reparam_rate_distribution: Gamma drops the redundant rate", {
-  out <- reparam_rate_distribution(
-    arg          = list(n = "10", shape = "2.0", rate = "4.0", scale = "0.25"),
-    distribution = "Distributions.Gamma"
-  )
-  expect_equal(out, list(n = "10", shape = "2.0", scale = "0.25"))
-})
+test_that("sample() draws one value, or a vector of several", {
+  expect_equal(conv("sample(x, 1)"), "StatsBase.sample(x)")
+  expect_equal(conv("sample(x, 3)"), "StatsBase.sample(x, 3, replace=false)")
+  expect_equal(conv("sample(x, n, TRUE)"), "StatsBase.sample(x, trunc(Int, n), replace=true)")
+  expect_equal(conv("sample(x, 2, prob = p)"), "StatsBase.sample(x, StatsBase.pweights(p), 2, replace=false)")
 
-test_that("reparam_rate_distribution: no-op for other distributions", {
-  arg <- list(n = "10", mean = "0.0", sd = "1.0")
-  expect_equal(
-    reparam_rate_distribution(arg, "Distributions.Normal"),
-    arg
-  )
-})
+  # Without a size, all values in another order
+  expect_equal(conv("sample(x)"), "StatsBase.sample(x, length(x), replace=false)")
 
-test_that("reparam_rate_distribution: no-op on unnamed input", {
-  arg <- list("10", "2.0", "0.25")
-  expect_equal(reparam_rate_distribution(arg, "Distributions.Gamma"), arg)
-})
-
-test_that("conv_distribution_julia: rgamma keeps scale, drops rate", {
-  result <- conv_distribution_julia(
-    arg          = list(n = "10", shape = "2.0", rate = "4.0", scale = "0.25"),
-    R_func       = "rgamma",
-    julia_func   = "rand",
-    distribution = "Distributions.Gamma"
-  )
-  expect_equal(result, "rand(Distributions.Gamma(2.0, 0.25), 10)")
-})
-
-test_that("conv_distribution_julia: rexp inverts rate to scale", {
-  result <- conv_distribution_julia(
-    arg          = list(n = "10", rate = "4.0"),
-    R_func       = "rexp",
-    julia_func   = "rand",
-    distribution = "Distributions.Exponential"
-  )
-  expect_equal(result, "rand(Distributions.Exponential(1 / (4.0)), 10)")
-})
-
-test_that("conv_distribution_julia: pexp inverts rate in cdf form", {
-  result <- conv_distribution_julia(
-    arg          = list(q = "2.0", rate = "4.0", lower.tail = "TRUE", log.p = "FALSE"),
-    R_func       = "pexp",
-    julia_func   = "Distributions.cdf.",
-    distribution = "Distributions.Exponential"
-  )
-  expect_equal(result, "Distributions.cdf.(Distributions.Exponential(1 / (4.0)), 2)")
-})
-
-test_that("conv_distribution_julia: pgamma drops rate in cdf form", {
-  result <- conv_distribution_julia(
-    arg = list(
-      q = "2.0", shape = "2.0", rate = "4.0", scale = "0.25",
-      lower.tail = "TRUE", log.p = "FALSE"
-    ),
-    R_func = "pgamma",
-    julia_func = "Distributions.cdf.",
-    distribution = "Distributions.Gamma"
-  )
-  expect_equal(result, "Distributions.cdf.(Distributions.Gamma(2.0, 0.25), 2)")
-})
-
-test_that("conv_distribution_julia: named args work for non-rate distributions", {
-  result <- conv_distribution_julia(
-    arg          = list(n = "10", mean = "0.0", sd = "1.0"),
-    R_func       = "rnorm",
-    julia_func   = "rand",
-    distribution = "Distributions.Normal"
-  )
-  expect_equal(result, "rand(Distributions.Normal(0.0, 1.0), 10)")
-})
-
-
-# ============================================================================
-# conv_seq_julia()
-# ============================================================================
-
-test_that("conv_seq_julia: seq_along(x) → range(1.0, length(x))", {
-  result <- conv_seq_julia(
-    arg = list(along.with = "myvec"),
-    R_func = "seq_along",
-    julia_func = "range"
-  )
-  expect_equal(result, "range(1.0, length(myvec))")
-})
-
-test_that("conv_seq_julia: seq_len(n) → range(1.0, n)", {
-  result <- conv_seq_julia(
-    arg = list(length.out = "5"),
-    R_func = "seq_len",
-    julia_func = "range"
-  )
-  expect_equal(result, "range(1.0, 5)")
-})
-
-test_that("conv_seq_julia: seq(from, to, by) → range(from, to, step=by)", {
-  result <- conv_seq_julia(
-    arg = list(from = "0.0", to = "10.0", by = "2.0"),
-    R_func = "seq",
-    julia_func = "range"
-  )
-  expect_equal(result, "range(0.0, 10.0, step=2.0)")
-})
-
-test_that("conv_seq_julia: seq(from, to, length.out) → range(..., round_(n))", {
-  result <- conv_seq_julia(
-    arg = list(from = "0.0", to = "1.0", length.out = "5"),
-    R_func = "seq",
-    julia_func = "range"
-  )
-  expect_equal(result, "range(0.0, 1.0, round_(5))")
-})
-
-test_that("conv_seq_julia: seq with length.out=1 and from != to → returns just 'from'", {
-  result <- conv_seq_julia(
-    arg = list(from = "3.0", to = "7.0", length.out = "1"),
-    R_func = "seq",
-    julia_func = "range"
-  )
-  expect_equal(result, "3.0")
-})
-
-test_that("conv_seq_julia: seq with length.out=1 and from == to → range(from, to, round_(1))", {
-  result <- conv_seq_julia(
-    arg = list(from = "3.0", to = "3.0", length.out = "1"),
-    R_func = "seq",
-    julia_func = "range"
-  )
-  expect_equal(result, "range(3.0, 3.0, round_(1))")
-})
-
-test_that("conv_seq_julia: seq without by or length.out defaults to step=1.0", {
-  result <- conv_seq_julia(
-    arg = list(from = "1.0", to = "5.0"),
-    R_func = "seq",
-    julia_func = "range"
-  )
-  expect_match(result, "step=1\\.0")
-})
-
-
-# ============================================================================
-# conv_sample_julia()
-# ============================================================================
-
-test_that("conv_sample_julia: basic sample without replacement wraps size in round_()", {
-  result <- conv_sample_julia(
-    arg = list(x = "myvec", size = "3", replace = "FALSE"),
-    R_func = "sample",
-    julia_func = "StatsBase.sample"
-  )
-  expect_equal(result, "StatsBase.sample(myvec, round_(3), replace=false)")
-})
-
-test_that("conv_sample_julia: replace=TRUE maps to julia true", {
-  result <- conv_sample_julia(
-    arg = list(x = "myvec", size = "3", replace = "TRUE"),
-    R_func = "sample",
-    julia_func = "StatsBase.sample"
-  )
-  expect_match(result, "replace=true")
-  expect_false(grepl("replace=false", result))
-})
-
-test_that("conv_sample_julia: replace is case-insensitive (TRUE, True, true all work)", {
-  r1 <- conv_sample_julia(list(x = "v", size = "1", replace = "TRUE"), "sample", "StatsBase.sample")
-  r2 <- conv_sample_julia(list(x = "v", size = "1", replace = "True"), "sample", "StatsBase.sample")
-  r3 <- conv_sample_julia(list(x = "v", size = "1", replace = "true"), "sample", "StatsBase.sample")
-  expect_equal(r1, r2)
-  expect_equal(r2, r3)
-})
-
-test_that("conv_sample_julia: weighted sample uses StatsBase.pweights()", {
-  result <- conv_sample_julia(
-    arg = list(x = "myvec", size = "2", replace = "TRUE", prob = "myprobs"),
-    R_func = "sample",
-    julia_func = "StatsBase.sample"
-  )
-  expect_match(result, "StatsBase\\.pweights\\(myprobs\\)")
-  expect_match(result, "replace=true")
-  expect_match(result, "round_\\(2\\)")
-})
-
-test_that("conv_sample_julia: sample.int generates integer range seq(1.0, n)", {
-  result <- conv_sample_julia(
-    arg = list(n = "10", size = "3", replace = "FALSE"),
-    R_func = "sample.int",
-    julia_func = "StatsBase.sample"
-  )
-  expect_match(result, "seq\\(1\\.0,\\s*10\\)")
-  expect_match(result, "round_\\(3\\)")
-  expect_match(result, "replace=false")
+  # A number stands for the numbers up to it
+  expect_equal(conv("sample(5)"), "StatsBase.sample(range(1, 5), 5, replace=false)")
+  expect_equal(conv("sample.int(n, 2)"), "StatsBase.sample(range(1, trunc(Int, n)), 2, replace=false)")
 })

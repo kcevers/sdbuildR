@@ -74,32 +74,20 @@ test_that("clean_name() replaces literal periods after make.names()", {
   expect_equal(clean_name(c("Rate.One", "has space")), c("Rate_One", "has_space"))
 })
 
-test_that("parse_args() preserves nested commas, strings, and empty values", {
-  expect_equal(parse_args('a, c(1, 2), "x,y", fun(b, c)'), c("a", "c(1, 2)", '"x,y"', "fun(b, c)"))
-  expect_equal(parse_args(""), "")
-  expect_error(suppressWarnings(parse_args(NA_character_)))
-})
+test_that("clean_name() never produces periods and uses minimal suffixes", {
+  # Reviewer example: the old implementation returned "x_1_1.1"
+  expect_equal(clean_name("x", c("x", "x_1", "x_1_1")), "x_2")
+  expect_equal(clean_name(c("a b", "a.b", "a_b")), c("a_b", "a_b_1", "a_b_2"))
+  expect_equal(clean_name("if"), "if_")
+  expect_equal(clean_name(".a"), "X_a")
+  expect_equal(clean_name("x", "x"), "x_1")
+  # Names that are already fine are kept
+  expect_equal(clean_name(c("prey", "predator")), c("prey", "predator"))
 
-test_that("get_range_names() respects brackets, metacharacters, and quotes", {
-  result <- get_range_names('alpha + alpha1 + [Rate.One] + "alpha"', c("alpha", "alpha1", "Rate.One"), TRUE)
-  expect_equal(result[["start"]], 18)
-  expect_equal(result[["end"]], 27)
-  expect_equal(result[["name"]], "Rate.One")
-
-  unbracketed <- get_range_names('alpha + alpha1 + Rate.One + "alpha"', c("alpha", "alpha1", "Rate.One"))
-  expect_equal(unbracketed[["name"]], c("alpha", "alpha1", "Rate.One"))
-})
-
-test_that("apply_replacements_reversed() keeps replacement positions stable", {
-  spans <- data.frame(start = c(2, 5), end = c(3, 6), replacement = c("XX", "YY"))
-  expect_equal(apply_replacements_reversed("abcdef", spans), "aXXdYY")
-  expect_equal(apply_replacements_reversed("abc", spans[0, ]), "abc")
-})
-
-test_that("apply_operator_replacements() avoids strings and protected names", {
-  op <- c("\\band\\b" = "&&", "=" = "==")
-  result <- apply_operator_replacements('a = b and "c and d"', c("c and d"), op, ignore_case = TRUE)
-  expect_equal(result, 'a == b && "c and d"')
+  out <- clean_name(c("a.b", "a b", "a_b", "1x", "...", "t", "dt"))
+  expect_false(any(grepl(".", out, fixed = TRUE)))
+  expect_equal(anyDuplicated(out), 0L)
+  expect_true(all(make.names(out) == out))
 })
 
 # Validation functions ----
@@ -186,23 +174,6 @@ test_that("clean_type() filters empty strings", {
   expect_equal(length(result), 2)
   expect_true("stock" %in% result)
   expect_true("flow" %in% result)
-})
-
-# List manipulation functions ----
-
-test_that("switch_list() swaps names and values", {
-  input <- list(a = "x", b = "y")
-  result <- switch_list(input)
-  expect_equal(result$x, "a")
-  expect_equal(result$y, "b")
-})
-
-test_that("switch_list() handles multiple values", {
-  input <- list(a = c("x", "y"), b = "z")
-  result <- switch_list(input)
-  expect_equal(result$x, "a")
-  expect_equal(result$y, "a")
-  expect_equal(result$z, "b")
 })
 
 # Error message tests ----

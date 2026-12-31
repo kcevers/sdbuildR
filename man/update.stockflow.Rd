@@ -9,19 +9,18 @@
   object,
   name,
   type = NULL,
+  ...,
   eqn = 0,
   label = name,
   doc = "",
   to = NULL,
   from = NULL,
-  non_negative = FALSE,
   xpts = NULL,
   ypts = NULL,
   source = NULL,
   interpolation = "linear",
   extrapolation = "nearest",
-  df = NULL,
-  ...
+  df = NULL
 )
 }
 \arguments{
@@ -30,6 +29,10 @@
 \item{name}{Variable name. Accepts a bare symbol (e.g., \code{population}), a string (\code{"population"}), or a vector via \code{c()} (e.g., \code{c(a, b)} or \code{c("a", "b")}). Use \verb{!!} to inject from a variable.}
 
 \item{type}{Type of building block(s); accepts a bare symbol or string. One of \code{stock}, \code{flow}, \code{constant}, \code{aux}, \code{lookup}, or \code{func}. Does not need to be specified to modify an existing variable.}
+
+\item{...}{Not used; must be empty. All arguments after \code{type} must be named,
+so that a misspelled argument (e.g. \code{eqm = 1}) is an error instead of being
+ignored.}
 
 \item{eqn}{Equation (or initial value in the case of stocks). Accepts a bare expression (e.g., \code{a * b + 1}), a string (\code{"a * b + 1"}), or a numeric value. Use \verb{!!} to inject from a variable. Defaults to \code{0}.}
 
@@ -40,8 +43,6 @@
 \item{to}{Target of flow. Accepts a bare symbol or string. Must be a stock in the model. Defaults to \code{NULL} to indicate no target.}
 
 \item{from}{Source of flow. Accepts a bare symbol or string. Must be a stock in the model. Defaults to \code{NULL} to indicate no source.}
-
-\item{non_negative}{If TRUE, variable is enforced to be non-negative (i.e., strictly 0 or positive). Defaults to \code{FALSE}.}
 
 \item{xpts}{Only for graphical functions: vector of x-domain points. Must be of the same length as ypts.}
 
@@ -63,12 +64,12 @@
 \item Graphical functions require: 'xpts', 'ypts'
 }
 
-Optional columns for all types: 'label', 'doc', 'non_negative'
+Optional columns for all types: 'label', 'doc'
 Optional columns for graphical functions: 'source', 'interpolation', 'extrapolation'
 
-Columns not applicable to a variable type should be set to NA. See Examples for a complete demonstration.}
+'xpts' and 'ypts' are list columns with a numeric vector for each row, or text such as "0, 5, 10".
 
-\item{...}{Additional arguments (currently unused).}
+Columns not applicable to a variable type should be set to NA. See Examples for a complete demonstration.}
 }
 \value{
 A stock-and-flow model object of class \code{\link{stockflow}}
@@ -77,27 +78,27 @@ A stock-and-flow model object of class \code{\link{stockflow}}
 Add or change variables in a stock-and-flow model. Variables may be stocks, flows, constants, auxiliaries, or graphical functions. When creating new variables, only "name", "type", and "eqn" (initial value for stocks) are required. When modifying existing variables, only "name" is required to identify the variable to modify, and any other properties can be updated by including the corresponding arguments.
 }
 \section{Stocks}{
- Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows.
+ Stocks define the state of the system. They accumulate material or information over time, such as people, products, or beliefs, which creates memory and inertia in the system. As such, stocks need not be tangible. Stocks are variables that can increase and decrease, and can be measured at a single moment in time. The value of a stock is increased or decreased by flows. A stock may have multiple inflows and multiple outflows. The net change in a stock is the sum of its inflows minus the sum of its outflows. The equation of a stock is its initial value, which can depend on any other variable.
 
-The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of a stock are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 }
 
 \section{Flows}{
  Flows move material and information through the system. Stocks can only decrease or increase through flows. A flow must flow from and/or flow to a stock. If a flow is not flowing from a stock, the source of the flow is outside of the model boundary. Similarly, if a flow is not flowing to a stock, the destination of the flow is outside the model boundary. Flows are defined in units of material or information moved over time, such as birth rates, revenue, and sales.
 
-The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of a flow are "name", "type", "eqn", and either "from", "to", or both. Optional additional properties are "label" and "doc".
 }
 
 \section{Constants}{
- Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They can depend only on other constants.
+ Constants are variables that do not change over the course of the simulation - they are time-independent. These may be numbers, but also functions. They are computed once, at the start of the simulation. They can depend on any other variable, of which they use the value at the start.
 
-The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of a constant are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 }
 
 \section{Auxiliaries}{
  Auxiliaries are dynamic variables that change over time. They are used for intermediate calculations in the system, and can depend on other flows, auxiliaries, constants, and stocks.
 
-The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label", "doc", "non_negative".
+The obligatory properties of an auxiliary are "name", "type", and "eqn". Optional additional properties are "label" and "doc".
 }
 
 \section{Graphical functions}{
@@ -123,9 +124,19 @@ To inject the value of a variable (rather than its name), use the
 stock(sfm, !!my_name, eqn = 100)
 }\if{html}{\out{</div>}}
 
-The \code{label}, \code{doc},  \code{non_negative}, \code{xpts}, \code{ypts},
+The \code{label}, \code{doc}, \code{xpts}, \code{ypts},
 \code{interpolation}, and \code{extrapolation} arguments are not affected by NSE
 and are evaluated normally.
+}
+
+\section{Names and programmatic use}{
+
+Bare names are taken literally: \code{stock(sfm, prey)} creates a variable called
+\code{prey}. Calls are evaluated, so \code{constant(sfm, paste0("k", i), eqn = 1)}
+creates \code{k1}, \code{k2}, ... in a loop. To use the value of an R object as a name or
+equation, inject it with \verb{!!}: \code{stock(sfm, !!nm)}, \code{constant(sfm, k, eqn = !!i)}.
+A warning is given when a bare name is ambiguous, i.e. when an R object with
+that name exists but no model variable does.
 }
 
 \examples{
@@ -182,9 +193,8 @@ plot(sim)
 # Modify a variable - note that we no longer need to specify type
 sfm <- update(sfm, delta, eqn = .03, label = "DELTA")
 
-# To add and/or modify variables more quickly, pass a data.frame.
-# The data.frame is processed per row.
-# For instance, to create a logistic population growth model:
+# To add and/or modify variables more quickly, pass a data.frame with a row
+# for each variable. For instance, to create a logistic population growth model:
 df <- data.frame(
   type = c("stock", "flow", "flow", "constant", "constant"),
   name = c("X", "inflow", "outflow", "r", "K"),

@@ -8,25 +8,25 @@ test_that("converting equations to Julia", {
     type, name, "min(predator_births)", var_names
   )
   expected <- "r_min(predator_births)"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "max(predator_births)", var_names
   )
   expected <- "r_max(predator_births)"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "c(0, predator_births, 1)", var_names
   )
-  expected <- "[0.0, predator_births, 1.0]"
-  expect_equal(result$eqn, expected)
+  expected <- "[0.0; predator_births; 1.0]"
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "range(predator_births, predator_deaths) * 10", var_names
   )
   expected <- "r_range(predator_births, predator_deaths) .* 10.0"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "test = function(a, b){
@@ -34,44 +34,44 @@ test_that("converting equations to Julia", {
                                        }", var_names
   )
   expected <- "function test(a, b) a .+ b end"
-  expect_equal(stringr::str_squish(result$eqn), expected)
+  expect_equal(stringr::str_squish(result), expected)
 
   result <- convert_equations_julia(
     type, name, "c(9 + 8 - 0, c('1 + 2 + 3'))", var_names
   )
-  expected <- "[9.0 .+ 8.0 .- 0.0, [\"1 + 2 + 3\"]]"
-  expect_equal(result$eqn, expected)
+  expected <- "[9.0 .+ 8.0 .- 0.0; [\"1 + 2 + 3\"]]"
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "1E08", var_names
   )
   expected <- "100000000.0"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "c(T, TRUE, 'F', F+T, NULL, NA)", var_names
   )
-  expected <- "[true, true, \"F\", false .+ true, nothing, missing]"
-  expect_equal(result$eqn, expected)
+  expected <- "[true; true; \"F\"; false .+ true; nothing; missing]"
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "for (i in 1:9){\n\tprint(i)\n}", var_names
   )
-  expected <- "for i in 1:9\nprintln(i)\nend"
-  expect_equal(result$eqn, expected)
+  expected <- "for i in 1:9\n    println(i)\nend"
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "if(t<2020){\n\tgf<-0.07\n} else if (t<2025){\n\tgf<-0.03\n} else {\n\tgf<-0.02\n}", var_names
   )
-  expected <- "if t .< 2020.0\ngf = 0.07\nelseif t .< 2025.0\ngf = 0.03\nelse\ngf = 0.02\nend"
-  expect_equal(result$eqn, expected)
+  expected <- "if t .< 2020.0\n    gf = 0.07\nelseif t .< 2025.0\n    gf = 0.03\nelse\n    gf = 0.02\nend"
+  expect_equal(result, expected)
 
   # while
   result <- convert_equations_julia(
     type, name, "while(a < 0){\n\tif (prey >0){\n\t\ta <- 0\n\t} else {\n\ta = 1\n\t}\n}", var_names
   )
-  expected <- "while a .< 0.0\nif prey .> 0.0\na = 0.0\nelse\na = 1.0\nend\nend"
-  expect_equal(result$eqn, expected)
+  expected <- "while a .< 0.0\n    if prey .> 0.0\n        a = 0.0\n    else\n        a = 1.0\n    end\nend"
+  expect_equal(result, expected)
 
   # oneliner if ***
 })
@@ -80,7 +80,7 @@ test_that("converting equations to Julia", {
 test_that("R integer literals convert to Julia-safe numeric or index forms", {
   var_names <- c("x", "n")
 
-  conv <- function(expr) convert_equations_julia("aux", "z", expr, var_names)[["eqn"]]
+  conv <- function(expr) convert_equations_julia("aux", "z", expr, var_names)
 
   expect_equal(conv("1L"), "1.0")
   expect_equal(conv("c(1L, 2L)"), "[1.0, 2.0]")
@@ -92,14 +92,14 @@ test_that("R integer literals convert to Julia-safe numeric or index forms", {
 
 test_that("Julia conversion rejects or handles previously unchecked edge cases", {
   var_names <- c("x", "n", "a", "b")
-  conv <- function(expr) convert_equations_julia("aux", "z", expr, var_names)[["eqn"]]
+  conv <- function(expr) convert_equations_julia("aux", "z", expr, var_names)
 
-  expect_equal(conv("sample.int(n, 2)"), "StatsBase.sample(seq(1.0, n), round_(2.0), replace=false)")
+  expect_equal(conv("sample.int(n, 2)"), "StatsBase.sample(range(1, trunc(Int, n)), 2, replace=false)")
   expect_equal(conv("break"), "break")
   expect_equal(conv("next"), "continue")
   expect_equal(
     conv("repeat { x <- x + 1; if (x > 10) break }"),
-    "while true\nx = x .+ 1.0\nif x .> 10.0\nbreak\nend\nend"
+    "while true\n    x = x .+ 1.0\n    if x .> 10.0\n        break\n    end\nend"
   )
   expect_equal(conv("x[c(1, 2)]"), "x[[1, 2]]")
   expect_equal(conv("base::sum(x)"), "sum(x)")
@@ -145,31 +145,31 @@ test_that("converting functions to Julia with named arguments", {
     type, name, "min(x = predator_births)", var_names
   )
   expected <- "r_min(predator_births)"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "min(x = max(y = predator_births))", var_names
   )
   expected <- "r_min(r_max(predator_births))"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "range(x = 10, y= 8)", var_names
   )
   expected <- "r_range(10.0, 8.0)"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "logistic(x, midpoint = 8)", var_names
   )
   expected <- "logistic.(x, 1.0, 8.0, 1.0)"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "logistic(x, upper = 8)", var_names
   )
   expected <- "logistic.(x, 1.0, 0.0, 8.0)"
-  expect_equal(result$eqn, expected)
+  expect_equal(result, expected)
 
 
   # Error for na.rm
@@ -199,12 +199,6 @@ test_that("converting functions to Julia with named arguments", {
     var_names
   ), "not allowed.*rnorm|Invalid argument.*rnorm", ignore.case = TRUE)
 
-  expect_error(convert_equations_julia(
-    type, name, "rnorm(dt)",
-    var_names
-  ), "Invalid first argument of.*rnorm")
-
-
   # Check for missing obligatory arguments
   expect_error(convert_equations_julia(
     type, name, "rnorm()",
@@ -221,7 +215,7 @@ test_that("converting functions to Julia with named arguments", {
   expect_error(convert_equations_julia(
     type, name, "dnorm(1, 2, 3, log=FALSE, predator_deaths)",
     var_names
-  ), "Too many arguments.*dnorm", ignore.case = TRUE)
+  ), "Invalid arguments.*dnorm", ignore.case = TRUE)
 
 
   # Error when not all default arguments are at the end
@@ -253,7 +247,7 @@ test_that("custom function definitons work", {
     "func", "myfunc",
     paste0("myfunc = ", func_eqn), var_names
   )
-  expect_equal(result$eqn, "function myfunc(x, y = 1.0, z = 2.0)\nx .+ y\nend")
+  expect_equal(result, "function myfunc(x, y = 1.0, z = 2.0)\n    x .+ y\nend")
 
   # Is the function usable in R?
   sfm <- sfm |>
@@ -272,12 +266,14 @@ test_that("custom function definitons work", {
   sim <- expect_no_error(simulate(sfm))
   expect_equal(sim$df[1, "value"], 1 + 2)
 
-  # Test named argument conversion to Julia
-  result <- convert_equations_julia("stock", "a", "myfunc(1, y = 2)", var_names)
-  expect_equal(result$eqn, "myfunc(1.0, y = 2.0)")
-
-  result <- convert_equations_julia("stock", "a", "myfunc(1, z = 3, y = 2)", var_names)
-  expect_equal(result$eqn, "myfunc(1.0, z = 3.0, y = 2.0)")
+  # Julia has no named arguments for functions like these
+  expect_error(
+    convert_equations_julia("stock", "a", "myfunc(1, y = 2)", var_names),
+    "`myfunc\\(\\)` is called with the named argument `y`"
+  )
+  # A comparison is not a named argument
+  result <- convert_equations_julia("stock", "a", "myfunc(1 >= 2, 'y = 2')", var_names)
+  expect_equal(result, "myfunc(1.0 .>= 2.0, \"y = 2\")")
 
   # Repeat in Julia
   skip_if_julia_not_ready()
@@ -291,66 +287,6 @@ test_that("custom function definitons work", {
 })
 
 
-test_that("converting statements", {
-  sfm <- stockflow("predator_prey")
-  var_names <- get_model_var(sfm)
-
-  eqn <- "if(a > b){\n\t a + b\n} # test () {}"
-  result <- convert_all_statements_julia(eqn, var_names)
-  expected <- "if a > b \n\t a + b\nend # test () {}"
-  expect_equal(result, expected)
-
-  eqn <- "if(a > b){\n\t print('brace { in quote')\n}"
-  result <- convert_all_statements_julia(eqn, var_names)
-  expected <- "if a > b \n\t print('brace { in quote')\nend"
-  expect_equal(result, expected)
-
-  eqn <- "if (a + min(c(1, 2)) < 0){\n\t print(a)\n} else {\n\t  print(b)\n}"
-  result <- convert_all_statements_julia(eqn, var_names)
-  expected <- "if  a + min(c(1, 2)) < 0 \n\t print(a)\n else \n\t  print(b)\nend"
-  expect_equal(result, expected)
-
-
-  eqn <- "if (a + min(c(1, 2)) < 0){\n\t print(a)\n} else if (b + a == 1)  {\n\t  print(b)\n} else if (b + a == 1)  {\n\t  print(c)\n} else {\n\t  print('no')\n}"
-  result <- convert_all_statements_julia(eqn, var_names)
-  expected <- "if  a + min(c(1, 2)) < 0 \n\t print(a)\nelseif b + a == 1   \n\t  print(b)\nelseif b + a == 1   \n\t  print(c)\n else \n\t  print('no')\nend"
-  expect_equal(result, expected)
-
-
-  eqn <- "# Description\na = function(c, b = 1) {\n\t return(c + b)\n}"
-  result <- convert_all_statements_julia(eqn, var_names)
-  expected <- "# Description\nfunction a(c, b = 1) \n\t return(c + b)\nend"
-  expect_equal(result, expected)
-
-  #   # More complicated nested statements
-  #   eqn = "a = function(c, b = 1){
-  #   if (c > 0){
-  #     return(c + b)
-  #   } else if (c < 0){
-  #     return(c - b)
-  #   } else {
-  #     return(0)
-  #   }
-  # }"
-  #   result = convert_all_statements_julia(eqn, var_names)
-  #   expected = ""
-  #   expect_equal(result, expected)
-
-
-  # # One-liner functions with brackets
-  # # ** to do: this doesn't work if there is no name assigned...
-  # # eqn = "sum_two_nums <- function(x, y) x + y"
-  # # eqn = "sum_two_nums <- function(x, y = c('a', 'b')) x + y"
-  # eqn = "function(x) x + 1"
-  # result = convert_all_statements_julia(eqn, var_names)
-  # expected = ""
-  # expect_equal(result, expected)
-
-  # **to do: hysteresis model
-  # "F <- function(x,a,d){\nif (x > a + d){\n  1\n  } else if (x > a){\n   1-2*(((a-x + d)/(2*d))^2)\n   } else {\n       ifelse(x>a-d, 2*(((x-a + d)/(2*d))^2), 0)\n}\n}"
-})
-
-
 test_that("convert_distribution() to Julia", {
   sfm <- stockflow("predator_prey")
   # names_df = get_names(sfm)
@@ -359,65 +295,64 @@ test_that("convert_distribution() to Julia", {
   type <- "stock"
 
   # When n = 1, don't add n, otherwise this create a vector
-  result <- convert_equations_julia(type, name, "runif(1)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "runif(1)", var_names)
   expected <- "rand(Distributions.Uniform(0.0, 1.0))"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "runif(1, min =1, max=3)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "runif(1, min =1, max=3)", var_names)
   expected <- "rand(Distributions.Uniform(1.0, 3.0))"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "runif(10, min =-1, max=3)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "runif(10, min =-1, max=3)", var_names)
   expected <- "rand(Distributions.Uniform(-1.0, 3.0), 10)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "rnorm(1)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "rnorm(1)", var_names)
   expected <- "rand(Distributions.Normal(0.0, 1.0))"
   expect_equal(result, expected)
 
   # Different order of arguments
-  result <- convert_equations_julia(type, name, "rnorm(10, sd =1, mean=3)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "rnorm(10, sd =1, mean=3)", var_names)
   expected <- "rand(Distributions.Normal(3.0, 1.0), 10)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "rnorm(10, 1, 3)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "rnorm(10, 1, 3)", var_names)
   expected <- "rand(Distributions.Normal(1.0, 3.0), 10)"
   expect_equal(result, expected)
 
   # R parameterizes Exponential/Gamma by rate; Julia uses scale = 1 / rate
-  result <- convert_equations_julia(type, name, "rexp(10, 3)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "rexp(10, 3)", var_names)
   expected <- "rand(Distributions.Exponential(1 / (3.0)), 10)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "rexp(1, rate=30)", var_names)$eqn
+  result <- convert_equations_julia(type, name, "rexp(1, rate=30)", var_names)
   expected <- "rand(Distributions.Exponential(1 / (30.0)))"
   expect_equal(result, expected)
 
 
   # cdf, pdf, quantile
-  result <- convert_equations_julia(type, name, "pexp(1, rate=30)", var_names)$eqn
-  expected <- "Distributions.cdf.(Distributions.Exponential(1 / (30.0)), 1)"
+  result <- convert_equations_julia(type, name, "pexp(1, rate=30)", var_names)
+  expected <- "Distributions.cdf.(Distributions.Exponential(1 / (30.0)), 1.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "qexp(1, rate=30)", var_names)$eqn
-  expected <- "Distributions.quantile.(Distributions.Exponential(1 / (30.0)), 1)"
+  result <- convert_equations_julia(type, name, "qexp(1, rate=30)", var_names)
+  expected <- "Distributions.quantile.(Distributions.Exponential(1 / (30.0)), 1.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "dexp(1, rate=30)", var_names)$eqn
-  expected <- "Distributions.pdf.(Distributions.Exponential(1 / (30.0)), 1)"
+  result <- convert_equations_julia(type, name, "dexp(1, rate=30)", var_names)
+  expected <- "Distributions.pdf.(Distributions.Exponential(1 / (30.0)), 1.0)"
   expect_equal(result, expected)
 
-  # Gamma: sort_args() resolves scale = 1/rate, so rate is dropped
-  result <- convert_equations_julia(type, name, "pgamma(1, 2, rate=30)", var_names)$eqn
-  expected <- "Distributions.cdf.(Distributions.Gamma(2.0, 1.0/30.0), 1)"
+  result <- convert_equations_julia(type, name, "pgamma(1, 2, rate=30)", var_names)
+  expected <- "Distributions.cdf.(Distributions.Gamma(2.0, 1 / (30.0)), 1.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "qgamma(1, 2, rate=30)", var_names)$eqn
-  expected <- "Distributions.quantile.(Distributions.Gamma(2.0, 1.0/30.0), 1)"
+  result <- convert_equations_julia(type, name, "qgamma(1, 2, rate=30)", var_names)
+  expected <- "Distributions.quantile.(Distributions.Gamma(2.0, 1 / (30.0)), 1.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "dgamma(1, 2, rate=30)", var_names)$eqn
-  expected <- "Distributions.pdf.(Distributions.Gamma(2.0, 1.0/30.0), 1)"
+  result <- convert_equations_julia(type, name, "dgamma(1, 2, rate=30)", var_names)
+  expected <- "Distributions.pdf.(Distributions.Gamma(2.0, 1 / (30.0)), 1.0)"
   expect_equal(result, expected)
 })
 
@@ -427,7 +362,7 @@ test_that("corrected builtin conversions to Julia", {
   var_names <- c(get_model_var(sfm), "m", "x", "y", "tbl", "cond", "a", "b")
   name <- var_names[1]
   type <- "aux"
-  conv <- function(s) convert_equations_julia(type, name, s, var_names)$eqn
+  conv <- function(s) convert_equations_julia(type, name, s, var_names)
 
   # Reductions: R's na.rm/use defaults are no longer injected (syntax1 no-fill)
   expect_equal(conv("mean(x)"), "Statistics.mean(x)")
@@ -507,7 +442,7 @@ test_that("added builtin conversions to Julia (batch 3)", {
   var_names <- c(get_model_var(sfm), "m", "x", "y", "n", "k")
   name <- var_names[1]
   type <- "aux"
-  conv <- function(s) convert_equations_julia(type, name, s, var_names)$eqn
+  conv <- function(s) convert_equations_julia(type, name, s, var_names)
 
   # rep -> r_rep; named each/length.out/times map to correct positions (fill path)
   expect_equal(conv("rep(x, 3)"), "r_rep(x, 3.0, -1.0, 1.0)")
@@ -526,8 +461,9 @@ test_that("added builtin conversions to Julia (batch 3)", {
   expect_equal(conv("cummin(x)"), "r_cummin(x)")
 
   # Base Julia targets, broadcast
-  expect_equal(conv("factorial(n)"), "factorial.(n)")
-  expect_equal(conv("choose(n, k)"), "binomial.(n, k)")
+  # R versions, as Julia's factorial() and binomial() only take integers
+  expect_equal(conv("factorial(n)"), "r_factorial.(n)")
+  expect_equal(conv("choose(n, k)"), "r_choose.(n, k)")
   expect_equal(conv("trimws(x)"), "strip.(x)")
 })
 
@@ -535,45 +471,27 @@ test_that("added builtin conversions to Julia (batch 3)", {
 test_that("floor-division operator %/% maps to the Julia ⊘ operator", {
   sfm <- stockflow("predator_prey")
   var_names <- c(get_model_var(sfm), "a", "b")
-  conv <- function(s) convert_equations_julia("aux", var_names[1], s, var_names)$eqn
+  conv <- function(s) convert_equations_julia("aux", var_names[1], s, var_names)
 
   # Intermediate form carries the ⊘ escape (decoded to ⊘ when the .jl is written)
-  expect_equal(conv("a %/% b"), "a \\u2298 b")
-  expect_equal(decode_unicode(conv("a %/% b")), "a ⊘ b")
+  expect_equal(conv("a %/% b"), "(a .\\u2298 b)")
+  expect_equal(decode_unicode(conv("a %/% b")), "(a .⊘ b)")
 
   # The slash inside %/% is not mistaken for the division operator
   expect_false(grepl("\\./", conv("a %/% b")))
 })
 
 
-test_that("sort_args lowercases injected logical defaults (TRUE/FALSE -> true/false)", {
-  # Injected R defaults are capitalized ("FALSE"/"TRUE") because they come from
-  # formals() *after* replace_op_julia() has already lowercased user-written
-  # logicals. sort_args() must lowercase them so the emitted Julia is valid.
+test_that("R's default values are written out in Julia", {
+  # Capitals would be R's TRUE and FALSE
+  arg <- fill_r_defaults(c(pattern = "\"a\"", x = "x"), "grep")
+  expect_equal(unlist(unname(arg)), c("\"a\"", "x", rep("false", 6)))
 
-  # grep's ignore.case/perl/value/fixed/useBytes/invert all default to FALSE
-  out <- sort_args(c("\"a\"", "x"), "grep",
-    var_names = character(0), fill_defaults = TRUE
-  )
-  vals <- unname(unlist(out))
-  expect_false(any(vals %in% c("TRUE", "FALSE"))) # no R-style capitals leak through
-  expect_true("false" %in% vals)
+  arg <- fill_r_defaults(c(q = "1.0"), "pexp")
+  expect_equal(arg, list(q = "1.0", rate = "1.0", lower.tail = "true", log.p = "false"))
 
-  # pexp has lower.tail = TRUE (and log.p = FALSE) -> exercises both directions
-  out2 <- sort_args("1.0", "pexp",
-    var_names = character(0), fill_defaults = TRUE
-  )
-  vals2 <- unname(unlist(out2))
-  expect_true("true" %in% vals2)
-  expect_true("false" %in% vals2)
-  expect_false(any(vals2 %in% c("TRUE", "FALSE")))
-
-  # End-to-end: grep's filled defaults appear lowercased in the generated call
-  sfm <- stockflow("predator_prey")
-  var_names <- c(get_model_var(sfm), "x")
-  out3 <- convert_equations_julia("aux", var_names[1], "grep(\"a\", x)", var_names)$eqn
-  expect_false(grepl("FALSE|TRUE", out3))
-  expect_match(out3, "false")
+  # A default that uses another argument has no value
+  expect_null(fill_r_defaults(c(n = "1.0", shape = "2.0"), "rgamma")[["scale"]])
 })
 
 
@@ -583,28 +501,28 @@ test_that("convert sequence works", {
   name <- var_names[1]
   type <- "aux"
 
-  result <- convert_equations_julia(type, name, "seq()", var_names)[["eqn"]]
+  result <- convert_equations_julia(type, name, "seq()", var_names)
   expected <- "range(1.0, 1.0, step=1.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "seq(by = 1)", var_names)[["eqn"]]
+  result <- convert_equations_julia(type, name, "seq(by = 1)", var_names)
   expected <- "range(1.0, 1.0, step=1.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "seq(1, 10)", var_names)[["eqn"]]
+  result <- convert_equations_julia(type, name, "seq(1, 10)", var_names)
   expected <- "range(1.0, 10.0, step=1.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "seq(1, 10, 2)", var_names)[["eqn"]]
+  result <- convert_equations_julia(type, name, "seq(1, 10, 2)", var_names)
   expected <- "range(1.0, 10.0, step=2.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "seq(1, 10, by=2)", var_names)[["eqn"]]
+  result <- convert_equations_julia(type, name, "seq(1, 10, by=2)", var_names)
   expected <- "range(1.0, 10.0, step=2.0)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "seq(1, 10, length.out=5)", var_names)[["eqn"]]
-  expected <- "range(1.0, 10.0, round_(5.0))"
+  result <- convert_equations_julia(type, name, "seq(1, 10, length.out=5)", var_names)
+  expected <- "range(1.0, 10.0, ceil(Int, 5.0))"
   expect_equal(result, expected)
 })
 
@@ -615,87 +533,43 @@ test_that("convert sample works", {
   name <- var_names[1]
   type <- "aux"
 
-  result <- convert_equations_julia(type, name, "sample(1:10, 5)", var_names)[["eqn"]]
-  expected <- "StatsBase.sample(1.0:10.0, round_(5.0), replace=false)"
+  result <- convert_equations_julia(type, name, "sample(1:10, 5)", var_names)
+  expected <- "StatsBase.sample(1:10, 5, replace=false)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "sample(1:10, 5, replace = TRUE)", var_names)[["eqn"]]
-  expected <- "StatsBase.sample(1.0:10.0, round_(5.0), replace=true)"
+  result <- convert_equations_julia(type, name, "sample(1:10, 5, replace = TRUE)", var_names)
+  expected <- "StatsBase.sample(1:10, 5, replace=true)"
   expect_equal(result, expected)
 
-  result <- convert_equations_julia(type, name, "sample(1:10, 5, replace = FALSE)", var_names)[["eqn"]]
-  expected <- "StatsBase.sample(1.0:10.0, round_(5.0), replace=false)"
+  result <- convert_equations_julia(type, name, "sample(1:10, 5, replace = FALSE)", var_names)
+  expected <- "StatsBase.sample(1:10, 5, replace=false)"
   expect_equal(result, expected)
 
   result <- convert_equations_julia(
     type, name, "sample(1:10, 5, prob = c(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1))",
     var_names
-  )[["eqn"]]
-  expected <- "StatsBase.sample(1.0:10.0, StatsBase.pweights([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]), round_(5.0), replace=false)"
+  )
+  expected <- "StatsBase.sample(1:10, StatsBase.pweights([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]), 5, replace=false)"
   expect_equal(result, expected)
 })
 
 
-test_that("vector_to_square_brackets works", {
-  var_names <- NULL
-  result <- vector_to_square_brackets("c(1, 2, 3)", var_names)
-  expected <- "[1, 2, 3]"
-  expect_equal(result, expected)
+test_that("numbers keep all their digits", {
+  expect_equal(number_to_code(1), "1.0")
+  expect_equal(number_to_code(-2.5), "-2.5")
+  expect_equal(number_to_code(1e5), "100000.0")
+  expect_equal(number_to_code(1e-5), "0.00001")
+  expect_equal(number_to_code(123456789.123), "123456789.123")
+  # Many zeros are written as an exponent
+  expect_equal(number_to_code(1e-20), "1e-20")
+  expect_equal(number_to_code(1e300), "1e+300")
 
-  # Ensure that when c() is preceded by a letter, it is not converted
-  result <- vector_to_square_brackets("ac(1, 2, 3)", var_names)
-  expected <- "ac(1, 2, 3)"
-  expect_equal(result, expected)
+  # As text, as R on macOS does not read all digits of large numbers
+  expect_equal(number_to_code(2^60), "1152921504606846976.0")
 
-  result <- vector_to_square_brackets("c(1, 2, 3) + ac(4, 5, 6)", var_names)
-  expected <- "[1, 2, 3] + ac(4, 5, 6)"
-  expect_equal(result, expected)
-})
-
-
-test_that("replacing digits with floats works", {
-  var_names <- NULL
-
-  result <- replace_digits_with_floats("1", var_names)
-  expected <- "1.0"
-  expect_equal(result, expected)
-
-  result <- replace_digits_with_floats("1000", var_names)
-  expected <- "1000.0"
-  expect_equal(result, expected)
-
-  result <- replace_digits_with_floats("1:10", var_names)
-  expected <- "1.0:10.0"
-  expect_equal(result, expected)
-
-  result <- replace_digits_with_floats("1.0:10.0", var_names)
-  expected <- "1.0:10.0"
-  expect_equal(result, expected)
-
-  result <- replace_digits_with_floats("1/9 + (hello9 + hello10)", var_names)
-  expected <- "1.0/9.0 + (hello9 + hello10)"
-  expect_equal(result, expected)
-})
-
-
-test_that("removing scientific notation", {
-  expect_equal(scientific_notation("1"), "1")
-  expect_equal(scientific_notation(1), "1")
-  expect_equal(scientific_notation("a + 1e+02"), "a + 100")
-  expect_equal(scientific_notation(".1e+02"), "10")
-  expect_equal(scientific_notation("e-2 + 1e-02"), "e-2 + 0.01")
-  expect_equal(scientific_notation(" 1e-12"), " 0.000000000001")
-  expect_equal(scientific_notation(c("1e+02", NA_character_)), c("100", NA_character_))
-})
-
-
-test_that("adding scientific notation", {
-  expect_equal(scientific_notation("1", task = "add"), "1")
-  expect_equal(scientific_notation("hiding 1e+23", task = "add"), "hiding 1e+23")
-  expect_equal(scientific_notation("a + 1e+02"), "a + 100")
-  expect_equal(scientific_notation("10000", task = "add", digits_max = 4), "1e+04")
-  expect_equal(scientific_notation(" 1e-12"), " 0.000000000001")
-
-  # Scientific notation already present will not be formatted correctly; and leading zeros will be preserved
-  expect_equal(scientific_notation(".1e+02", task = "add"), ".1e+02")
+  for (x in c(pi, 1 / 3, 0.1 + 0.2, exp(-30), 100 / 7)) {
+    expect_identical(as.numeric(number_to_code(x)), x)
+  }
+  # In Julia equations, numbers were rounded to 7 digits
+  expect_equal(convert_equations_julia("aux", "z", "3.14159265358979 * x", "x"), "3.14159265358979 .* x")
 })

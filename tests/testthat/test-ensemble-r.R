@@ -137,6 +137,33 @@ test_that("ensemble() R custom quantiles", {
 
 # Conditions in R ---------------------------------------------------------
 
+test_that("the summary statistics are those of R's own functions", {
+  # With ties, missing and infinite values, and a group without any values
+  withr::local_seed(1)
+  df <- expand.grid(time = 1:4, variable = c("b", "a"), sim = 1:7, stringsAsFactors = FALSE)
+  df$value <- round(rnorm(nrow(df)), 1)
+  df$value[sample(nrow(df), 12)] <- c(NA, NaN, Inf, -Inf)
+  df$value[df$variable == "a" & df$time == 2] <- NA
+
+  probs <- c(0.025, 0.5, 0.9)
+  by <- c("variable", "time")
+  found <- summarise_by(df, by, .ensemble_stats, probs, quantile_names(probs))
+  expect_equal(found[by], data.frame(variable = rep(c("a", "b"), each = 4), time = rep(1:4, 2)))
+  for (i in seq_len(nrow(found))) {
+    v <- df$value[df$variable == found$variable[i] & df$time == found$time[i]]
+    expected <- list(
+      mean = mean(v, na.rm = TRUE), median = median(v, na.rm = TRUE), sd = sd(v, na.rm = TRUE),
+      min = if (all(is.na(v))) NA else min(v, na.rm = TRUE),
+      max = if (all(is.na(v))) NA else max(v, na.rm = TRUE),
+      missing_count = sum(is.na(v)),
+      quant1 = quantile(v, probs[1], na.rm = TRUE, names = FALSE),
+      quant2 = quantile(v, probs[2], na.rm = TRUE, names = FALSE),
+      quant3 = quantile(v, probs[3], na.rm = TRUE, names = FALSE)
+    )
+    expect_equal(unlist(found[i, names(expected)]), unlist(expected), ignore_attr = TRUE)
+  }
+})
+
 test_that("ensemble() R works with single variable conditions", {
   sfm <- make_r_ensemble_random_sfm()
   sims <- silence(ensemble(sfm,
@@ -374,7 +401,8 @@ test_that("ensemble() in R respects seed", {
 
 
 test_that("ensemble() in R with parallel execution respects seed", {
-  sfm <- make_r_ensemble_random_sfm() |> sim_settings(seed = 123)
+  # With this method, each simulation runs separately, on one of the workers
+  sfm <- make_r_ensemble_random_sfm() |> sim_settings(seed = 123, method = "lsoda")
 
   local_future_multisession_or_skip(workers = 2)
 
@@ -434,22 +462,26 @@ test_that("ensemble() R runs sequentially with future::sequential plan", {
   expect_equal(future::nbrOfWorkers(), 1L)
 })
 
-test_that("ensemble() R uses parallel path when future plan has multiple workers", {
+test_that("ensemble() R gives the same results with and without workers", {
+  # Two batches of simulations, with random numbers in each step
+  sfm <- stockflow() |>
+    stock(S, eqn = "runif(1)") |>
+    flow(change, eqn = "rnorm(1)", to = S) |>
+    sim_settings(stop = 1, dt = 0.1, seed = 1)
+  run <- function() silence(ensemble(sfm, n = 600, quiet = TRUE, save_sims = TRUE))
+  without <- run()
+  expect_length(unique(without[["init"]][["df"]][["value"]]), 600)
+
   local_future_multisession_or_skip(workers = 2)
-
-  n <- 4
-  sfm <- make_r_ensemble_random_sfm()
-  sims <- silence(ensemble(sfm, n = n, quiet = TRUE))
-
-  expect_true(sims[["success"]])
-  expect_equal(sims[["n"]], n)
-  expect_gt(future::nbrOfWorkers(), 1L)
+  with <- run()
+  expect_match(with[["script"]], "runs all simulations of the ensemble at once")
+  expect_equal(with[["df"]], without[["df"]])
 })
 
 test_that("ensemble() R reports progress without error under future plan", {
   local_future_multisession_or_skip(workers = 2)
 
-  sfm <- make_r_ensemble_random_sfm()
+  sfm <- make_r_ensemble_random_sfm() |> sim_settings(method = "lsoda")
   sims <- suppressWarnings(expect_no_error(ensemble(sfm, n = 2, quiet = FALSE)))
 
   expect_true(sims[["success"]])

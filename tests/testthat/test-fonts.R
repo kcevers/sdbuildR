@@ -95,6 +95,20 @@ test_that("apply_webfont() attaches CSS and marks the widget", {
 })
 
 
+test_that("plotly plots are drawn again once their webfont has loaded", {
+  hooks <- function(pl) pl$jsHooks$render
+  pl <- apply_webfont(plotly::plot_ly(), "eb-garamond")
+  expect_length(hooks(pl), 1)
+  expect_match(hooks(pl)[[1]]$code, "Plotly.redraw", fixed = TRUE)
+  expect_identical(hooks(pl)[[1]]$data, "eb-garamond")
+
+  # Not needed for system fonts, or for diagrams, which plotly does not draw
+  expect_null(hooks(apply_webfont(plotly::plot_ly(), "Times New Roman")))
+  code <- vapply(hooks(plot(stockflow("sir"))), `[[`, character(1), "code")
+  expect_no_match(code, "Plotly.redraw", fixed = TRUE)
+})
+
+
 test_that("plot methods attach webfonts for webfont ids", {
   sfm <- stockflow("sir")
 
@@ -175,6 +189,21 @@ test_that("set_plot_font() reaches fonts set per-element (annotations, sliders, 
   expect_identical(layout$annotations[[1]]$font$size, 12)
 })
 
+
+test_that("export_plot() gives a diagram the size that was asked for", {
+  skip_on_cran()
+  skip_if_not_installed("DiagrammeRsvg")
+  skip_if_not_installed("webshot2")
+  file <- withr::local_tempfile(fileext = ".png")
+  # A scrollbar in the browser took 15 pixels of the width
+  tryCatch(
+    export_plot(plot(stockflow("sir")), file, width = 300, height = 400, units = "px"),
+    error = function(e) skip("No browser to make the image")
+  )
+  # The width and height are at the start of a PNG file
+  size <- readBin(file, "integer", n = 6, size = 4, endian = "big")[5:6]
+  expect_equal(size, c(300, 400))
+})
 
 test_that("export_plot() validates font_family", {
   skip_on_cran()

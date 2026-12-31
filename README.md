@@ -84,6 +84,10 @@ are described in the vignettes:
   Simulations](https://kcevers.github.io/sdbuildR/articles/ensemble.html):
   Explore a model’s behaviour across parameter ranges and initial
   conditions.
+- [Equilibria and
+  Bifurcations](https://kcevers.github.io/sdbuildR/articles/equilibria.html):
+  Find where a model can settle, and how this changes with the value of
+  a constant.
 - [Unit
   Tests](https://kcevers.github.io/sdbuildR/articles/unit-tests.html):
   Verify models behave as intended with unit tests.

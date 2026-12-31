@@ -1,0 +1,160 @@
+---
+title: "Equilibria and Bifurcations"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{Equilibria and Bifurcations}
+  %\VignetteEncoding{UTF-8}
+  %\VignetteEngine{knitr::rmarkdown}
+editor_options:
+  chunk_output_type: console
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 9,
+  fig.height = 5,
+  fig.align = "center",
+  out.width = "90%"
+)
+```
+
+```{r, echo=TRUE, message=FALSE}
+library(sdbuildR)
+```
+
+```{r, echo = FALSE}
+options(sdbuildR.webgl = FALSE, sdbuildR.font_family = "stix-two-text")
+# The last section needs install_julia_env(extras = "bifurcations")
+has_bifurcations <- isTRUE(tryCatch(
+  sdbuildR:::is_julia_env_setup() && sdbuildR:::julia_extra_installed("bifurcations"),
+  error = function(e) FALSE
+))
+```
+
+A simulation shows what a model does from one starting point, with one set of values. In this vignette, we look at the model as a whole: where can it settle, from where does it get there, and how does this change with the value of a constant?
+
+These methods suit small models without noise. They find where the stocks stop changing, so they cannot be used for a model that depends on chance, or whose equations change with time.
+
+## Equilibria
+
+In an equilibrium, the stocks no longer change: what flows in is equal to what flows out. An equilibrium is stable if the model returns to it after a small push, and unstable if it moves away.
+
+As an example, we use the cusp model, in which a variable `x` can settle at a low or a high value. We set its noise to zero, as a model with noise never stops changing.
+
+```{r}
+sfm <- stockflow("cusp") |>
+  constant(sigma, eqn = 0)
+equilibria(sfm, range = list(x = c(-3, 3)))
+```
+
+There are three equilibria. The model settles in the lowest or the highest one, depending on where it starts. The one in the middle is unstable, and separates the two: below it, the model goes to the lowest equilibrium, and above it to the highest.
+
+You always give the range of each stock, as only you know which values make sense in your model. What lies outside the range is not shown. Inside the range, an equilibrium can still be missed, mostly in models with many stocks. To check your result, search from more states with `n_starts`, or use a smaller range.
+
+With several values of a constant, you can see how the equilibria depend on it:
+
+```{r}
+eq <- equilibria(sfm,
+  range = list(x = c(-3, 3)),
+  conditions = list(a = seq(-2, 2, by = 0.1))
+)
+plot(eq)
+```
+
+For values of `a` around zero there are two stable equilibria, and for lower and higher values only one.
+
+## Phase planes
+
+A model with two stocks can be drawn in a plane, with one stock on each axis. Each point is a state of the model, and a simulation is a path through the plane. Here is the FitzHugh-Nagumo model of a neuron:
+
+```{r}
+neuron <- stockflow("fitzhugh_nagumo")
+range <- list(voltage = c(-2.5, 2.5), recovery = c(-1, 2.5))
+pp <- phase_plane(neuron, range, conditions = list(input_current = 0))
+plot(pp)
+```
+
+On the solid blue line the voltage does not change, and on the dashed orange line the recovery does not. Where the two lines cross, neither changes, so this is an equilibrium. Without input, all paths end there: the neuron is at rest.
+
+With more input, the lines cross at another place. The equilibrium is now unstable, and all paths end in a cycle around it. The neuron keeps firing:
+
+```{r}
+pp <- phase_plane(neuron, range, conditions = list(input_current = 0.8))
+plot(pp)
+```
+
+In a model with more than two stocks, you can hold the others at one value, e.g. `range = list(x = c(0, 1), y = c(0, 1), z = 0.5)`. The plane then shows how the model would move if `z` never changed.
+
+An exception is a model in which the total of the stocks is always the same, as in the SIR model, where people only move between groups. If you know how many people are susceptible and infected, you know how many have recovered. So two of the three stocks are enough:
+
+```{r}
+plot(phase_plane(stockflow("sir"),
+  range = list(susceptible = c(0, 1e5), infected = c(0, 1e5))
+))
+```
+
+This model has infinitely many equilibria: without infected people nothing changes, however many are susceptible. They are on the horizontal axis.
+
+## Bifurcations
+
+The values of a constant at which equilibria appear, disappear or change stability are called bifurcations. There, a small change in the constant can make a large difference to where the model settles.
+
+`bifurcations()` finds these values. It uses the Julia package [BifurcationKit.jl](https://github.com/bifurcationkit/BifurcationKit.jl), which needs a one-time installation. If you have not used Julia with sdbuildR before, first see [Setting Up Julia](https://kcevers.github.io/sdbuildR/articles/julia-setup.html).
+
+```{r, eval = FALSE}
+install_julia_env(extras = "bifurcations")
+```
+
+In `range`, we now also give the lowest and highest value of the constant:
+
+```{r, eval = has_bifurcations, message = FALSE}
+b <- bifurcations(sfm, range = list(x = c(-3, 3), a = c(-3, 3)))
+```
+
+```{r, eval = has_bifurcations}
+b
+```
+
+```{r, eval = has_bifurcations}
+plot(b)
+```
+
+The solid lines are the stable equilibria. Suppose that the model is on the lower line, and `a` slowly increases. Beyond the bifurcation at the end of this line, the lower equilibrium no longer exists, and the model moves to the upper one. If `a` then decreases to its old value, the model stays on the upper line. It only returns after the other bifurcation, at a much lower value of `a`.
+
+### Two constants
+
+With two constants in `range`, `bifurcations()` follows the bifurcations of the first as the second changes too:
+
+```{r, eval = has_bifurcations, message = FALSE}
+b2 <- bifurcations(sfm, range = list(x = c(-3, 3), a = c(-3, 3), b = c(-1, 3)))
+plot(b2)
+```
+
+Between the two lines, the model has two stable equilibria. Outside them it has one. For negative values of `b` there is always one, so there the model changes smoothly with `a`.
+
+### Cycles
+
+At a Hopf bifurcation, an equilibrium changes stability and a cycle starts. With `cycles = TRUE`, these cycles are followed too:
+
+```{r, eval = has_bifurcations, message = FALSE}
+b3 <- bifurcations(neuron,
+  range = list(voltage = c(-3, 3), recovery = c(-2, 3), input_current = c(0, 2)),
+  cycles = TRUE
+)
+plot(b3)
+```
+
+The filled dots are the lowest and highest voltage in a stable cycle. The neuron fires for an input roughly between the two Hopf bifurcations, and is at rest below and above them.
+
+### Is everything found?
+
+Not necessarily. `bifurcations()` starts from equilibria at some values of the constant, and follows them from there. If a group of equilibria is missed at the start, its bifurcations are missed too. If equilibria could not be followed, the printed result says so. To check your result, use a higher `n_values` or `n_starts`, or a smaller range, and compare it with some simulations.
+
+```{r, eval = has_bifurcations}
+use_julia(stop = TRUE)
+```
