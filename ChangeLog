@@ -228,6 +228,20 @@ For version 2.2.3 and before, see NEWS.md.
   The message on units in equations now says that Insight Maker can convert these,
   such as a flow in watts to a stock in joules.
 
+* The importer was compared with Insight Maker's own engine (the npm package
+  `simulation` 9.0.0) for 115 public models, at every time step, for all stocks,
+  flows, variables and tables. Of the 107 models that sdbuildR can simulate, 92 have
+  the same values in R and in Julia (relative difference below 1e-8). The others
+  differ because of random numbers (7), chaos, in which rounding errors grow (3), the
+  conversion of units (3), and `nonnegative()` with "rk4" (2). The other 8 models use
+  `Delay()` or `PastValues()`.
+    * Stocks that cannot go below zero were allowed to in this comparison, as
+      sdbuildR does not have this setting. In 10 of the 92 models, it changes the
+      values in Insight Maker. The importer names these stocks in a message.
+    * `test-insightmaker-models.R` repeats the comparison at 101 time points. It is
+      skipped until `data-raw/insightmaker_models.R` has downloaded the models, which
+      are not in the repository as they are of other people.
+
 ## Julia setup
 
 * sdbuildR now keeps a Julia environment per Julia minor version, so updating
