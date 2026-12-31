@@ -92,7 +92,7 @@ The equations of the model are translated to R. If something cannot be imported,
 
 * Functions that need the past values of a variable, such as `Delay()` and `PastMean()`, and functions that interrupt the simulation, such as `Stop()`, `Pause()` and `Prompt()`. These stay in the equations as they are. Replace them with `update()` before simulating the model.
 
-* Units, such as kilograms. Only times are converted to the time unit of the simulation: in a model in years, `{6 Months}` becomes `0.5`.
+* Units, such as kilograms. Only times are converted to the time unit of the simulation: in a model in years, `{6 Months}` becomes `0.5`. Insight Maker also converts other units, such as a flow in watts to a stock in joules. If your model needs this, add the conversion to its equations.
 
 * Conveyors, which become regular stocks; actions; and the minimum and maximum of a variable. To check whether the values of a simulation stay within limits, use `unit_test()`.
 

@@ -57,6 +57,7 @@ im_model <- function(model) {
     macros = list(),
     rows = list(),
     units = im_unit_factors(model$settings$time_units, model$settings$units),
+    multiples = im_unit_name(model$settings$units$name[which(model$settings$units$scale != 1)]),
     problems = data.frame(kind = character(0), name = character(0), variable = character(0), detail = character(0))
   ), parent = emptyenv())
   m
@@ -90,6 +91,7 @@ im_problem <- function(e, kind, name, detail = "") {
 im_add_element <- function(m, i) {
   element <- lapply(m$elements, `[[`, i)
   name <- m$names[i]
+  im_check_units(element$units, list(m = m, name = name))
   if (element$type == "converter") {
     im_add_row(m, name, "lookup",
       doc = element$note, xpts = element$xpts, ypts = element$ypts,
@@ -103,7 +105,6 @@ im_add_element <- function(m, i) {
     is_initial = element$type == "stock"
   )
   equation <- im_equation(element$eqn, e)
-  im_check_units(element$units, e)
   if (element$type == "flow" && element$non_negative && !im_is_nonnegative(equation$code)) {
     equation$code <- call("nonnegative", equation$code)
   }
@@ -722,19 +723,29 @@ im_scale <- function(x, factor) {
   }
 }
 
+im_element_units <- function(units) {
+  tryCatch(im_units(im_tokens(units)), error = function(error) numeric(0))
+}
+
 # What one time unit of an element is in the units of the simulation, or NULL if its
 # units have no time in them
 im_time_factor <- function(units, m) {
-  units <- tryCatch(im_units(im_tokens(units)), error = function(error) numeric(0))
+  units <- im_element_units(units)
   names <- im_unit_name(names(units))
   is_time <- names %in% setdiff(names(m$units), names(.im_angles))
   if (any(is_time)) prod(m$units[names[is_time]]^units[is_time])
 }
 
-# The units of an element are not used, but its values can be in another time unit
+# The units of an element are not used. Insight Maker converts its values if these are in
+# another time unit than the simulation, or in a multiple that the model defines, such as
+# gigatons for 1e9 tons.
 im_check_units <- function(units, e) {
+  if (tolower(units) == "unitless") {
+    return()
+  }
   factor <- im_time_factor(units, e$m) %||% 1
-  if (!isTRUE(all.equal(factor, 1))) im_problem(e, "time units", units)
+  multiple <- im_unit_name(names(im_element_units(units))) %in% e$m$multiples
+  if (any(multiple) || !isTRUE(all.equal(factor, 1))) im_problem(e, "converted units", units)
 }
 
 

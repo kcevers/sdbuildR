@@ -27,7 +27,7 @@
 #' The equations are translated to R. What cannot be translated is reported in a warning, and the rest of the model is still imported:
 #' * Functions that sdbuildR does not have, such as `Delay()` and `PastMean()`, stay in the equation. Replace them with [update()] before simulating the model.
 #' * `Smooth()`, `SmoothN()`, `Delay1()`, `Delay3()` and `DelayN()` become stocks and flows, as in Insight Maker itself. The simulation output leaves these out. Use `sim_settings(sfm, vars = NULL)` to see all stocks.
-#' * sdbuildR does not have units. Times in another unit than that of the simulation are converted, such that `{6 Months}` is 0.5 in a model in years. Other units are left out.
+#' * sdbuildR does not have units. Times in another unit than that of the simulation are converted, such that `{6 Months}` is 0.5 in a model in years. Other units are left out. If the model needs Insight Maker to convert its units, such as from watts to joules per year, add this to the equations.
 #' * Flows that cannot be negative in Insight Maker get [nonnegative()] around their equation. sdbuildR does not keep stocks from going below zero. A message names the stocks this concerns, and [nonnegative()] explains how to limit their outflows.
 #'
 #' Importing from a URL or .InsightMaker file requires the package xml2.
@@ -168,15 +168,16 @@ im_report <- function(problems) {
   warn("name", "These names are used in equations, but do not exist in the model:", bullets(names(unknown), unknown))
   macros <- problems$detail[problems$kind == "macros"]
   warn("macros", "Part of the macros was not imported:", bullets(macros, ""))
-  time <- in_variables("time units")
-  warn("time units", "These variables have another time unit than the simulation. Their values were not converted:",
-    bullets(names(time), time)
+  converted <- in_variables("converted units")
+  warn("converted units", "Insight Maker converts the units of these variables, which sdbuildR does not:",
+    bullets(names(converted), converted),
+    advice = "Add the conversion to the equations to get the same values as in Insight Maker."
   )
   units <- unique(problems$name[problems$kind == "units"])
   if (length(units) > 0L) {
     cli::cli_inform(c(
       "i" = "Units are left out of the equations, because sdbuildR does not have units: {.val {units}}.",
-      ">" = "Check the equations if the model mixes units, such as grams and kilograms."
+      ">" = "If the model needs Insight Maker to convert units, such as from watts to joules per year, add this to the equations."
     ))
   }
 }

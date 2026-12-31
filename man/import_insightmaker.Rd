@@ -26,7 +26,7 @@ The equations are translated to R. What cannot be translated is reported in a wa
 \itemize{
 \item Functions that sdbuildR does not have, such as \code{Delay()} and \code{PastMean()}, stay in the equation. Replace them with \code{\link[=update]{update()}} before simulating the model.
 \item \code{Smooth()}, \code{SmoothN()}, \code{Delay1()}, \code{Delay3()} and \code{DelayN()} become stocks and flows, as in Insight Maker itself. The simulation output leaves these out. Use \code{sim_settings(sfm, vars = NULL)} to see all stocks.
-\item sdbuildR does not have units. Times in another unit than that of the simulation are converted, such that \verb{\{6 Months\}} is 0.5 in a model in years. Other units are left out.
+\item sdbuildR does not have units. Times in another unit than that of the simulation are converted, such that \verb{\{6 Months\}} is 0.5 in a model in years. Other units are left out. If the model needs Insight Maker to convert its units, such as from watts to joules per year, add this to the equations.
 \item Flows that cannot be negative in Insight Maker get \code{\link[=nonnegative]{nonnegative()}} around their equation. sdbuildR does not keep stocks from going below zero. A message names the stocks this concerns, and \code{\link[=nonnegative]{nonnegative()}} explains how to limit their outflows.
 }
 

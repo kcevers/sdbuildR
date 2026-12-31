@@ -272,6 +272,29 @@ test_that("what sdbuildR does not have is reported", {
   expect_silent(import_insightmaker(file = xml_file(xml_setting, xml_stock, xml_variable)))
 })
 
+test_that("variables with units that Insight Maker converts are reported", {
+  skip_if_not_installed("xml2")
+  # The model is in months, and has two units of its own
+  units <- "Gigatons&lt;&gt;1000000000&lt;&gt;Tons\\nHeads&lt;&gt;1&lt;&gt;People"
+  setting <- sub("<Setting ", sprintf('<Setting Units="%s" ', units), xml_setting, fixed = TRUE)
+  import <- function(units) {
+    elements <- vapply(seq_along(units), function(i) {
+      xml_element("Variable", 20 + i, letters[i], Equation = "1", Units = units[i])
+    }, "")
+    table <- xml_element("Converter", 40, "Table", Source = "Time", Data = "0,1;1,2", Units = units[1])
+    import_insightmaker(file = xml_file(setting, xml_stock, paste(elements, collapse = ""), table))
+  }
+  warning <- expect_warning(
+    import(c("Gigatons", "Tons / Day", "Gigatons / Month", "Tons / Month", "Heads")),
+    "Insight Maker converts the units of these variables"
+  )
+  expect_match(conditionMessage(warning), "Gigatons in `a` and `Table`", fixed = TRUE)
+  expect_match(conditionMessage(warning), "Tons / Day in `b`", fixed = TRUE)
+  expect_match(conditionMessage(warning), "Gigatons / Month in `c`", fixed = TRUE)
+  expect_no_match(conditionMessage(warning), "`d`|`e`")
+  expect_silent(import(c("Tons / Month", "Heads")))
+})
+
 test_that("flows that cannot be negative get nonnegative() around their equation", {
   skip_if_not_installed("xml2")
   flow <- function(id, name, rate, positive = "true") {

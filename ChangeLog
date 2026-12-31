@@ -222,6 +222,12 @@ For version 2.2.3 and before, see NEWS.md.
 * Imported models keep the original Insight Maker model in `import_metadata` when
   they are saved with `saveRDS()`.
 
+* The warning on variables in another time unit than the simulation now also covers
+  tables, and units that the model defines as a multiple of another, such as
+  gigatons for 1e9 tons. Insight Maker converts their values and sdbuildR does not.
+  The message on units in equations now says that Insight Maker can convert these,
+  such as a flow in watts to a stock in joules.
+
 ## Julia setup
 
 * sdbuildR now keeps a Julia environment per Julia minor version, so updating
